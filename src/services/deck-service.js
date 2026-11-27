@@ -141,6 +141,17 @@ function resolveTrumpNumber(manifest, cardName, trumpNumber) {
   if (Number.isInteger(explicit)) {
     return explicit;
   }
+  if (usesEtteillaAlignment(manifest)) {
+    const printedExplicit = Number(trumpNumber);
+    if (Number.isInteger(printedExplicit) && printedExplicit > 21) {
+      const fromPrintedNumber = trumpForEtteillaPrinted(printedExplicit);
+      if (Number.isInteger(fromPrintedNumber)) return fromPrintedNumber;
+    }
+    const fromPrintedName = trumpForEtteillaPrinted(printedCardNumber(cardName));
+    if (Number.isInteger(fromPrintedName)) return fromPrintedName;
+    const fromEtteillaName = trumpForEtteillaName(cardName);
+    if (Number.isInteger(fromEtteillaName)) return fromEtteillaName;
+  }
   const canonical = canonicalMajorName(cardName);
   const fromName = trumpNumberByCanonicalName[canonical];
   if (Number.isInteger(fromName)) {
@@ -181,6 +192,87 @@ function normalizeTrumpNumber(value) {
   }
 
   return parsed;
+}
+
+const etteillaByTrump = {
+  0: { printed: 78, title: "Folie", aliases: ["folie", "la folie", "le fol", "madness"] },
+  1: { printed: 1, title: "Chaos", aliases: ["chaos"] },
+  2: { printed: 2, title: "Eclaircissement", aliases: ["eclaircissement", "lumiere"] },
+  3: { printed: 3, title: "Propos", aliases: ["propos"] },
+  4: { printed: 4, title: "Depouillement", aliases: ["depouillement"] },
+  5: { printed: 5, title: "Voyage", aliases: ["voyage"] },
+  6: { printed: 6, title: "Secrets", aliases: ["secrets", "la nuit"] },
+  7: { printed: 7, title: "Appui", aliases: ["appui"] },
+  8: { printed: 11, title: "La Force", aliases: ["la force"] },
+  9: { printed: 9, title: "L'Ermite", aliases: ["ermite", "l ermite"] },
+  10: { printed: 10, title: "La Fortune", aliases: ["la fortune", "fortune"] },
+  11: { printed: 8, title: "La Justice", aliases: ["la justice"] },
+  12: { printed: 12, title: "La Prudence", aliases: ["la prudence", "prudence"] },
+  13: { printed: 17, title: "La Mort", aliases: ["la mort", "mort"] },
+  14: { printed: 13, title: "La Temperance", aliases: ["la temperance", "temperance"] },
+  15: { printed: 14, title: "Le Diable", aliases: ["le diable", "diable"] },
+  16: { printed: 15, title: "La Maison Dieu", aliases: ["maison dieu", "la maison dieu"] },
+  17: { printed: 20, title: "L'Etoile", aliases: ["etoile", "l etoile", "les etoiles"] },
+  18: { printed: 18, title: "La Lune", aliases: ["la lune", "lune"] },
+  19: { printed: 19, title: "Le Soleil", aliases: ["le soleil", "soleil"] },
+  20: { printed: 16, title: "Le Jugement", aliases: ["le jugement", "jugement"] },
+  21: { printed: 21, title: "Le Monde", aliases: ["le monde"] }
+};
+
+function foldCardKey(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/^the\s+/, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function usesEtteillaAlignment(manifest) {
+  const alignment = String(manifest?.alignment || manifest?.cardAlignment || "").trim().toLowerCase();
+  return alignment === "etteilla" || alignment === "grand-etteilla";
+}
+
+function etteillaRecordForTrump(trumpNumber) {
+  const trump = normalizeTrumpNumber(trumpNumber);
+  return Number.isInteger(trump) ? etteillaByTrump[trump] || null : null;
+}
+
+function trumpForEtteillaPrinted(printedNumber) {
+  const printed = Number(printedNumber);
+  if (!Number.isInteger(printed)) return null;
+  const match = Object.keys(etteillaByTrump).find((trump) => etteillaByTrump[trump].printed === printed);
+  return match == null ? null : Number(match);
+}
+
+function trumpForEtteillaName(cardName) {
+  const key = foldCardKey(cardName);
+  if (!key) return null;
+  const match = Object.keys(etteillaByTrump).find((trump) => {
+    const record = etteillaByTrump[trump];
+    return foldCardKey(record.title) === key || record.aliases.some((alias) => foldCardKey(alias) === key);
+  });
+  return match == null ? null : Number(match);
+}
+
+function printedCardNumber(cardName) {
+  const match = String(cardName || "").trim().match(/^(?:card|carte|no\.?|n[°o]\.?)?\s*(\d{1,2})$/i);
+  if (!match) return null;
+  const printed = Number(match[1]);
+  return printed >= 1 && printed <= 78 ? printed : null;
+}
+
+function printedNumberForTrump(manifest, trumpNumber) {
+  const trump = normalizeTrumpNumber(trumpNumber);
+  if (!Number.isInteger(trump)) return null;
+  const override = manifest?.printedNumberByTrump;
+  if (override && Object.prototype.hasOwnProperty.call(override, String(trump))) {
+    const printed = Number(override[String(trump)]);
+    return Number.isInteger(printed) ? printed : null;
+  }
+  if (!usesEtteillaAlignment(manifest)) return null;
+  return etteillaRecordForTrump(trump)?.printed ?? null;
 }
 
 function parseTrumpNumberKey(value) {
@@ -554,8 +646,14 @@ function resolveMajorFiles(manifest, cardName, trumpNumber) {
   if (majorRule.mode === "trump-template") {
     const numberPad = Number.isInteger(majorRule.numberPad) ? majorRule.numberPad : 2;
     const template = String(majorRule.template || "{number}.png");
-    const number = String(trumpNo).padStart(numberPad, "0");
-    return normalizeCardFiles(applyTemplate(template, { trump: trumpNo, number }));
+    const printed = printedNumberForTrump(manifest, trumpNo);
+    const fileNumber = Number.isInteger(printed) ? printed : trumpNo;
+    const number = String(fileNumber).padStart(numberPad, "0");
+    return normalizeCardFiles(applyTemplate(template, {
+      trump: trumpNo,
+      printed: Number.isInteger(printed) ? printed : "",
+      number
+    }));
   }
   return [];
 }
@@ -836,16 +934,16 @@ function resolveDisplayNameWithDeck(manifest, cardName, trumpNumber) {
     return `${rankLabel} of ${suitLabel}`;
   }
 
-  let resolvedTrumpNumber = normalizeTrumpNumber(trumpNumber);
-  if (!Number.isInteger(resolvedTrumpNumber)) {
-    const canonical = canonicalMajorName(cardName);
-    resolvedTrumpNumber = normalizeTrumpNumber(trumpNumberByCanonicalName[canonical]);
-  }
+  let resolvedTrumpNumber = resolveTrumpNumber(manifest, cardName, trumpNumber);
 
   if (Number.isInteger(resolvedTrumpNumber)) {
     const byTrump = manifest?.majorNameOverridesByTrump?.[resolvedTrumpNumber];
     if (byTrump) {
       return byTrump;
+    }
+    if (usesEtteillaAlignment(manifest)) {
+      const etteillaTitle = etteillaRecordForTrump(resolvedTrumpNumber)?.title;
+      if (etteillaTitle) return etteillaTitle;
     }
   }
 
@@ -1016,15 +1114,22 @@ async function getDeckCardSearchAliases(query = {}) {
     aliases.add(displayName);
   }
 
-  const canonicalMajor = canonicalMajorName(fallbackName);
-  const resolvedTrumpNumber = Number.isInteger(normalizeTrumpNumber(query.trumpNumber))
-    ? normalizeTrumpNumber(query.trumpNumber)
-    : normalizeTrumpNumber(trumpNumberByCanonicalName[canonicalMajor]);
+  const canonicalMajor = canonicalMajorName(fallbackName) || canonicalNameForTrump(resolveTrumpNumber(manifest, fallbackName, query.trumpNumber));
+  const resolvedTrumpNumber = resolveTrumpNumber(manifest, fallbackName, query.trumpNumber);
 
   if (Number.isInteger(resolvedTrumpNumber)) {
     aliases.add(canonicalMajor);
     aliases.add(`the ${canonicalMajor}`);
     aliases.add(`trump ${resolvedTrumpNumber}`);
+    const printed = printedNumberForTrump(manifest, resolvedTrumpNumber);
+    if (Number.isInteger(printed)) {
+      aliases.add(String(printed));
+      aliases.add(`card ${printed}`);
+    }
+    const etteillaTitle = usesEtteillaAlignment(manifest)
+      ? etteillaRecordForTrump(resolvedTrumpNumber)?.title
+      : "";
+    if (etteillaTitle) aliases.add(etteillaTitle);
   }
 
   const parsedMinor = parseMinorCard(fallbackName);
