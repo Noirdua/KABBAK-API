@@ -2,6 +2,7 @@
  * panel can show live server logs without touching the console/journal.
  */
 const { ingestStructured } = require("./job-progress");
+const { appendLogLine } = require("./log-file");
 
 const MAX_ENTRIES = 500;
 
@@ -59,6 +60,7 @@ function captureLogEvent(level, message) {
   if (entries.length > MAX_ENTRIES) {
     entries.splice(0, entries.length - MAX_ENTRIES);
   }
+  void appendLogLine(level, entries[entries.length - 1].message);
 }
 
 function countMapToList(map) {

@@ -16,6 +16,7 @@
     "settings": "node scripts/manage-server-settings.js",
     "gui:default": "node scripts/manage-server-settings.js fix",
     "mail:test": "node scripts/test-mail.js",
+    "logs": "node scripts/tail-api-logs.js",
     "dlc": "node scripts/manage-imports.js dlc",
     "imports": "node scripts/manage-imports.js",
     "import:texts": "node scripts/import-text-sources.js",

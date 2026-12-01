@@ -67,7 +67,7 @@ Env: `KABBAK_SIGNUP_ENABLED`, `KABBAK_TRIAL_DAYS` (default 30), `KABBAK_TRIAL_AC
 
 ### Data
 
-- First boot: `KABBAK_AUTO_MIGRATE` (default true) builds `storage/kabbak.db` from `source/` via `scripts/migrate-data-to-sqlite.js` (needs ~4GB heap).
+- First boot: `KABBAK_AUTO_MIGRATE` (default true) builds `storage/kabbak.db` from `source/` via `scripts/migrate-data-to-sqlite.js`. The startup staleness check compares only migration inputs — `source/`, `imports/decks`, `imports/text`, text sources, and runtime JS — and deliberately **ignores `imports/dlc`** (plugins/DLC are served live; apply DLC content with the explicit hot reload). Migration heap is capped to 60% of RAM (512–4096MB, `KABBAK_MIGRATE_HEAP_MB` override) so a small host fails fast instead of getting OOM-killed.
 - Hot reload after DLC install: `POST /api/v1/admin/dlc/reload` → `storage-bootstrap` resets data-loader **and** tarot/quiz/VM caches.
 - Domain routes load the whole magick/reference document then slice in JS.
 - Profile status: `profile.tagline` (≤120 chars) set with `PATCH /profile/tagline` and exposed by `getProfileSummary`.
@@ -164,6 +164,8 @@ npm run accounts -- list  # trial accounts + API clients (one CLI; see help)
 npm run settings -- show  # GUI default connection URL + allowed origins
 npm run settings -- fix --url http://api.example.com:3100 --gui http://gui.example.com:8080
 npm run mail:test -- --to you@example.com   # SMTP smoke test for verification email
+npm run logs -- -n 200    # tail the API log file (storage/logs/api.log; -f to follow)
+npm run logs -- --remote  # read the running API's in-memory log buffer (needs an admin key)
 npm run check:syntax
 npm run migrate:data      # rebuild SQLite snapshot
 npm run import:tarot-commentaries -- <file-or-dir>   # import native card poems/meditations

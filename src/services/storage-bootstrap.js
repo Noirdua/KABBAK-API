@@ -1,7 +1,7 @@
 const fs = require("fs/promises");
 const path = require("path");
+const os = require("os");
 const { spawn } = require("child_process");
-const fsSync = require("fs");
 
 const {
   sourceTextImportRoot,
@@ -13,7 +13,6 @@ const {
   deckRegistryPath,
   managedApiClientsPath,
   runtimeAppRoot,
-  dlcRoot,
   decksImportRoot,
   textImportRoot
 } = require("../config/paths");
@@ -96,13 +95,16 @@ async function collectLatestMtimeMs(targetPath, options = {}) {
 async function getSourceLatestMtimeMs() {
   const textSourceDefinitions = getTextSourceDefinitions();
   const textReferenceDefinitions = getTextReferenceDefinitions();
+  // The DLC checkout (plugins, plugin data, and DLC decks/texts) is served
+  // live by the catalog and is never read by the migration, so editing a
+  // plugin (CSS/JS/manifest) must not invalidate the snapshot. DLC content is
+  // applied with the explicit hot reload (POST /admin/dlc/reload).
   const sourceTargets = [
     sourceDataRoot,
     sourceTextImportRoot,
     sourceDecksRoot,
     decksImportRoot,
     textImportRoot,
-    dlcRoot,
     ...textSourceDefinitions.map((entry) => entry.filePath),
     ...textReferenceDefinitions.map((entry) => entry.filePath),
     ...runtimeFiles.map((fileName) => path.join(sourceRuntimeAppRoot, fileName))
@@ -115,11 +117,12 @@ async function getSourceLatestMtimeMs() {
       continue;
     }
 
-    // The DLC checkout can hold thousands of files; a top-level scan is enough
-    // to detect repository updates without burning CPU on every status check.
-    const isDlcRoot = path.resolve(sourceTarget) === path.resolve(dlcRoot);
+    // Large import folders only need a top-level scan to notice new content
+    // without walking every deck/text file on each status check.
+    const shallowScan = path.resolve(sourceTarget) === path.resolve(decksImportRoot)
+      || path.resolve(sourceTarget) === path.resolve(textImportRoot);
     const currentMtimeMs = await collectLatestMtimeMs(sourceTarget, {
-      shallow: isDlcRoot
+      shallow: shallowScan
     });
     if (currentMtimeMs > latestMtimeMs) {
       latestMtimeMs = currentMtimeMs;
@@ -243,11 +246,27 @@ function relayOutput(logger, method, chunk) {
 
 
 
+// Cap the migration heap to the host. The old fixed 4 GB was fine on a desktop
+// but let V8 grow past available RAM on a small box (Raspberry Pi, etc.), so
+// the OOM killer took down the process (or the whole machine) mid-migration.
+function resolveMigrationHeapMb() {
+  const override = Math.round(Number(process.env.KABBAK_MIGRATE_HEAP_MB));
+  if (Number.isFinite(override) && override >= 256) {
+    return override;
+  }
+  const totalMb = Math.floor(os.totalmem() / (1024 * 1024));
+  return Math.max(512, Math.min(4096, Math.floor(totalMb * 0.6)));
+}
+
 async function runMigration(logger = console, { skipThumbs = true, thumbsOnly = false } = {}) {
+  const heapMb = resolveMigrationHeapMb();
+  const totalMb = Math.floor(os.totalmem() / (1024 * 1024));
+  const freeMb = Math.floor(os.freemem() / (1024 * 1024));
+  logger.log(`[storage] Migration memory: ${heapMb}MB heap (host ${totalMb}MB RAM, ${freeMb}MB free).`);
   await new Promise((resolve, reject) => {
     const args = thumbsOnly
-      ? [migrationScriptPath, "--thumbs-only"]
-      : ["--max-old-space-size=4096", migrationScriptPath, ...(skipThumbs ? ["--skip-thumbs"] : ["--thumbs"])];
+      ? [`--max-old-space-size=${Math.min(heapMb, 2048)}`, migrationScriptPath, "--thumbs-only"]
+      : [`--max-old-space-size=${heapMb}`, migrationScriptPath, ...(skipThumbs ? ["--skip-thumbs"] : ["--thumbs"])];
     const child = spawn(process.execPath, args, {
       cwd: apiRoot,
       env: process.env,
