@@ -7,6 +7,7 @@ const { createHttpError } = require("../lib/http-errors");
 const accounts = require("../services/account-service");
 const captcha = require("../services/captcha-service");
 const mail = require("../services/mail-service");
+const attemptGuard = require("../services/auth-attempt-guard");
 
 function isLoopbackHost(host) {
   const name = String(host || "").split(":")[0].replace(/^\[|\]$/g, "").toLowerCase();
@@ -165,10 +166,11 @@ ${htmlLink}
 
   router.post("/login", (request, response, next) => {
     try {
-      const result = accounts.login({
-        username: request.body?.identifier || request.body?.username,
+      const identifier = request.body?.identifier || request.body?.username;
+      const result = attemptGuard.guardAuthAttempt(request, identifier, () => accounts.login({
+        username: identifier,
         password: request.body?.password
-      });
+      }));
       response.apiSuccess(accounts.trialPayload(result));
     } catch (error) {
       next(error);
@@ -246,11 +248,12 @@ ${htmlLink}
 
   router.post("/reset", (request, response, next) => {
     try {
-      const result = accounts.resetPassword({
-        identifier: request.body?.identifier,
+      const identifier = request.body?.identifier;
+      const result = attemptGuard.guardAuthAttempt(request, identifier, () => accounts.resetPassword({
+        identifier,
         code: request.body?.code,
         password: request.body?.password
-      });
+      }));
 
       if (result.trial && result.trial.active) {
         response.apiSuccess(accounts.trialPayload(result));
@@ -264,10 +267,11 @@ ${htmlLink}
 
   router.post("/verify", (request, response, next) => {
     try {
-      const result = accounts.verifyEmail({
-        username: request.body?.identifier || request.body?.username,
+      const identifier = request.body?.identifier || request.body?.username;
+      const result = attemptGuard.guardAuthAttempt(request, identifier, () => accounts.verifyEmail({
+        username: identifier,
         code: request.body?.code
-      });
+      }));
       response.apiSuccess(accounts.trialPayload(result));
     } catch (error) {
       next(error);
