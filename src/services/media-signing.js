@@ -32,7 +32,13 @@ const MAX_SIGN_BATCH = 200;
 // Query params that are never part of the signed query (credentials).
 const UNSIGNED_QUERY_PARAMS = new Set([MEDIA_SIGNATURE_PARAM, "apikey", "api_key", "x-api-key"]);
 
-const MEDIA_FILE_EXTENSIONS = "(?:png|jpe?g|gif|webp|avif|svg|ico|bmp|mp3|ogg|oga|wav|flac|m4a|aac|opus|mp4|webm|mov|m4v|woff2?|ttf|otf|js|mjs|css|map|pdf|txt)";
+const MEDIA_EXTENSION_LIST = "png|jpe?g|gif|webp|avif|svg|ico|bmp|mp3|ogg|oga|wav|flac|m4a|aac|opus|mp4|webm|mov|m4v|woff2?|ttf|otf|js|mjs|css|map|pdf|txt";
+const MEDIA_FILE_EXTENSIONS = `(?:${MEDIA_EXTENSION_LIST})`;
+// Plugin static files the GUI loads by URL: the entry/CSS/images above plus the
+// plugin's own pages and data (homepage/index.html, dictionary.json, ...).
+// config.json is served redacted by the plugin asset route, and server code is
+// never served at all (resolvePluginAsset), so neither leaks through a token.
+const PLUGIN_FILE_EXTENSIONS = `(?:${MEDIA_EXTENSION_LIST}|aiff?|wma|alac|amr|wv|html?|json|md)`;
 const MEDIA_PATH_PATTERNS = [
   /^\/assets\/.+/,
   /^\/data\/.+/,
@@ -40,8 +46,8 @@ const MEDIA_PATH_PATTERNS = [
   /^\/profile\/directory\/users\/[^/]+\/(?:avatar|banner)$/,
   /^\/profile\/inbox\/[^/]+\/[^/]+\/attachments\/[^/]+$/,
   /^\/profile\/events\/[^/]+\/attachments\/[^/]+$/,
-  new RegExp(`^/plugins/[^/]+/files/[^/]+/[^/]+\\.${MEDIA_FILE_EXTENSIONS}$`, "i"),
-  new RegExp(`^/plugins/[^/]+/[^/]+\\.${MEDIA_FILE_EXTENSIONS}$`, "i"),
+  new RegExp(`^/plugins/[^/]+/files/[^/]+/[^/]+\\.${PLUGIN_FILE_EXTENSIONS}$`, "i"),
+  new RegExp(`^/plugins/[^/]+/[^/]+\\.${PLUGIN_FILE_EXTENSIONS}$`, "i"),
   /^\/integrations\/hydrus-network\/get_files\/(?:file|thumbnail)$/
 ];
 

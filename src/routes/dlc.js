@@ -550,6 +550,17 @@ router.get("/plugins/:name/:fileName", (request, response) => {
   if (!fullPath) {
     throw createNotFoundError("plugin_asset_not_found", "Plugin asset not found.");
   }
+  // config.json can hold secrets (webhook secrets, tokens). Browsers load it as
+  // a static file (also via signed ?ms= URLs), so always serve the redacted view.
+  if (String(fileName || "").toLowerCase() === "config.json") {
+    let config = readPluginConfig(String(name || ""));
+    if (String(name || "") === "hydrus-network") {
+      config = normalizeHydrusPluginConfig(config);
+    }
+    response.setHeader("Cache-Control", "no-cache");
+    response.type("application/json").send(JSON.stringify(redactPluginConfig(config)));
+    return;
+  }
   const extension = path.extname(fullPath).toLowerCase();
   sendPluginFile(response, fullPath, extension);
 });
