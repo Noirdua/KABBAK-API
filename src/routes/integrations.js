@@ -2,10 +2,25 @@ const { createApiRouter } = require("../lib/create-api-router");
 const { createHttpError } = require("../lib/http-errors");
 const { createLogWriter } = require("../lib/logger-utils");
 const { readPluginConfig } = require("../services/dlc-catalog");
+const { apiBasePath } = require("../config/service");
+const { signMediaUrl } = require("../services/media-signing");
 
 const URANTIA_ORIGIN = "https://api.urantia.dev";
 const HYDRUS_PLUGIN_NAME = "hydrus-network";
 const HYDRUS_DEFAULT_ORIGIN = "http://localhost:45869";
+
+// Never forward KABBAK credentials (query-string API key, media signature) to
+// an upstream service.
+const CREDENTIAL_QUERY_PARAMS = ["apiKey", "api_key", "x-api-key", "ms"];
+
+function stripCredentialParams(url) {
+  for (const name of [...url.searchParams.keys()]) {
+    if (CREDENTIAL_QUERY_PARAMS.some((param) => param.toLowerCase() === name.toLowerCase())) {
+      url.searchParams.delete(name);
+    }
+  }
+  return url;
+}
 
 function resolveHydrusSettings() {
   const config = readPluginConfig(HYDRUS_PLUGIN_NAME) || {};
@@ -86,6 +101,7 @@ async function proxyToOrigin(request, response, origin, extraHeaders, errorCode,
   if (target.origin !== origin) {
     throw createHttpError(400, "invalid_integration_url", "Invalid integration request path.");
   }
+  stripCredentialParams(target);
   const headers = {
     Accept: request.get("accept") || "application/json",
     ...extraHeaders
@@ -164,6 +180,7 @@ async function proxyHydrusRequest(request, response, origin, apiKey) {
     if (target.origin !== origin) {
       throw createHttpError(400, "invalid_integration_url", "Invalid integration request path.");
     }
+    stripCredentialParams(target);
     const headers = {
       Accept: request.get("accept") || "application/json",
       "Hydrus-Client-API-Session-Key": sessionKey
@@ -219,19 +236,36 @@ async function proxyHydrusRequest(request, response, origin, apiKey) {
   response.send(Buffer.from(result.payload));
 }
 
+// Returns a URL the browser can open in a new tab. It points at this API's own
+// Hydrus proxy (which adds the Hydrus session key server-side) and is signed
+// for a few minutes, so neither the Hydrus access key nor the caller's API key
+// ever appears in it.
 router.get("/integrations/hydrus-network/_web-url", async (request, response) => {
-  const { origin, apiKey } = resolveHydrusSettings();
+  resolveHydrusSettings();
   const fileId = String(request.query?.file_id || "").trim();
-  if (!fileId) {
-    throw createHttpError(400, "invalid_web_url", "A file_id is required.");
+  if (!/^\d+$/.test(fileId)) {
+    throw createHttpError(400, "invalid_web_url", "A numeric file_id is required.");
   }
-  const url = new URL("/get_files/file", `${origin}/`);
-  url.searchParams.set("file_id", fileId);
-  url.searchParams.set("Hydrus-Client-API-Access-Key", apiKey);
-  response.apiSuccess({ url: url.toString() });
+  const auth = response.locals?.auth || request.auth || {};
+  const path = `${apiBasePath}/integrations/hydrus-network/get_files/file?file_id=${encodeURIComponent(fileId)}`;
+  const absolute = `${request.protocol}://${request.get("host")}${path}`;
+  if (!auth.clientId) {
+    // Auth disabled (KABBAK_NO_AUTH): the proxy URL works as-is.
+    response.apiSuccess({ url: absolute, expiresAt: "" });
+    return;
+  }
+  const signed = signMediaUrl(absolute, auth.clientId);
+  response.apiSuccess({ url: signed.url, expiresAt: signed.expiresAt });
 });
 
+// Hydrus endpoints that would hand out credentials through the proxy.
+const HYDRUS_BLOCKED_PATHS = new Set(["/session_key", "/request_new_permissions", "/verify_access_key"]);
+
 router.use("/integrations/hydrus-network", async (request, response) => {
+  const requestPath = String(request.path || "/").replace(/\/+$/, "") || "/";
+  if (HYDRUS_BLOCKED_PATHS.has(requestPath)) {
+    throw createHttpError(403, "hydrus_path_blocked", "That Hydrus endpoint is not available through the proxy.");
+  }
   const { origin, apiKey } = resolveHydrusSettings();
   await proxyHydrusRequest(request, response, origin, apiKey);
 });
