@@ -1,6 +1,6 @@
 const { createApiRouter } = require("../lib/create-api-router");
 const rateLimit = require("express-rate-limit");
-const { isLoopbackOrPrivateIp } = require("../lib/ip-utils");
+const { getClientIp, isRateLimitAllowlisted } = require("../lib/proxy-settings");
 const {
   getConfiguredApiClientSummaries,
   getConfiguredApiKeys,
@@ -15,23 +15,22 @@ const router = createApiRouter();
 
 // Health endpoints are public (mounted before auth), so cap them lightly to keep
 // scanners from hammering the server. No ban — just a cheap 429 backoff.
-// Local/private clients (localhost, LAN, CGNAT/Tailscale) are skipped entirely,
-// and unknown-IP requests are not counted so proxies can never wedge a client.
+// Clients in KABBAK_RATE_LIMIT_ALLOWLIST are skipped, loopback/private clients
+// are not exempt automatically, and unknown-IP requests are not counted so proxies can never wedge a client.
 const healthRateLimiter = rateLimit({
   windowMs: 30_000,
   max: 300,
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator(request) {
-    const ip = String(request.ip || request.socket?.remoteAddress || "").trim();
-    return ip;
+    return getClientIp(request);
   },
   skip(request) {
-    const ip = String(request.ip || request.socket?.remoteAddress || "").trim();
+    const ip = getClientIp(request);
     if (!ip) {
       return true;
     }
-    if (isLoopbackOrPrivateIp(ip)) {
+    if (isRateLimitAllowlisted(request)) {
       return true;
     }
     // A request carrying a key is a configured client (the app probing its own
@@ -41,7 +40,7 @@ const healthRateLimiter = rateLimit({
     return Boolean(apiKey || authorization);
   },
   handler(request, response) {
-    const ip = String(request.ip || request.socket?.remoteAddress || "unknown");
+    const ip = getClientIp(request) || "unknown";
     try {
       if (typeof request.app?.locals?.logger?.warn === "function") {
         request.app.locals.logger.warn(JSON.stringify({

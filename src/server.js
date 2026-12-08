@@ -116,6 +116,14 @@ async function startServer({ logger = console } = {}) {
   require("./services/runtime-settings").publishGuiConnectionConfig();
   await listen(server, { port: appEnv.port, host: appEnv.host });
   activeLogger.log(`[api] ${serviceName}@${serviceVersion} listening on http://${appEnv.host}:${appEnv.port}${apiBasePath}/health`);
+  {
+    const { isTrustProxyEnabled } = require("./lib/proxy-settings");
+    const boundHost = String(appEnv.host || "").trim();
+    const boundPublicly = boundHost === "0.0.0.0" || boundHost === "::" || boundHost === "";
+    if (boundPublicly && !isTrustProxyEnabled()) {
+      activeLogger.warn("[api] WARNING: listening on all interfaces with KABBAK_TRUST_PROXY unset. If a reverse proxy (nginx/Caddy) sits in front, set KABBAK_TRUST_PROXY=loopback (same host) so rate limits and lockouts see the real client IP. Do not set it if clients connect directly.");
+    }
+  }
   startBackgroundThumbnails({ logger: activeLogger });
   setTimeout(() => {
     require("./services/correspondence-store").ensureCorrespondenceStore()
