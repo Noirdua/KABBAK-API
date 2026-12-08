@@ -152,6 +152,28 @@ async function resolveDatabasePath() {
   }
 }
 
+// Deck folders staged by a DLC install (imports/decks/<name>/deck.json). The
+// migration copies each one into source/ and deletes it from imports/, so any
+// that are still here have NOT been imported yet, no matter how new the
+// snapshot file is. (A snapshot that finishes after a deck was staged is newer
+// than the staged folder, which used to make the deck stay "staged" forever.)
+async function listPendingDeckImports() {
+  let entries = [];
+  try {
+    entries = await fs.readdir(decksImportRoot, { withFileTypes: true });
+  } catch (_error) {
+    return [];
+  }
+  const pending = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
+    if (await pathExists(path.join(decksImportRoot, entry.name, "deck.json"))) {
+      pending.push(entry.name);
+    }
+  }
+  return pending.sort();
+}
+
 async function computeStorageStatus() {
   const tmpDatabasePath = databasePath + ".tmp";
   const dbExists = await pathExists(databasePath);
@@ -197,7 +219,8 @@ async function computeStorageStatus() {
   return {
     ready: true,
     sourceLatestMtimeMs,
-    snapshotMtimeMs: databaseStats.mtimeMs
+    snapshotMtimeMs: databaseStats.mtimeMs,
+    pendingDeckImports: await listPendingDeckImports()
   };
 }
 
@@ -289,8 +312,27 @@ async function runMigration(logger = console, { skipThumbs = true, thumbsOnly = 
 
 async function ensureStorageReady({ logger = console } = {}) {
   const status = await getStorageStatus();
-  if (status.ready) {
+  const pendingDecks = status.ready ? (status.pendingDeckImports || []) : [];
+  if (status.ready && !pendingDecks.length) {
     return status;
+  }
+  if (status.ready) {
+    // Fresh snapshot, but DLC decks are still waiting in imports/decks (see
+    // listPendingDeckImports). Import them now instead of leaving them staged.
+    // The snapshot itself is usable, so a problem here must not stop startup.
+    const reason = `DLC deck${pendingDecks.length === 1 ? "" : "s"} staged but not imported: ${pendingDecks.join(", ")}.`;
+    if (!require("./runtime-settings").getRuntimeSettings().autoMigrateEnabled) {
+      logger.warn(`[storage] ${reason} Run npm run migrate:data or enable KABBAK_AUTO_MIGRATE to import them.`);
+      return status;
+    }
+    logger.log(`[storage] ${reason} Importing...`);
+    try {
+      await runMigration(logger);
+    } catch (error) {
+      logger.error(`[storage] Importing staged decks failed: ${error.message}`);
+      return status;
+    }
+    return getStorageStatus({ force: true });
   }
 
   if (!require("./runtime-settings").getRuntimeSettings().autoMigrateEnabled) {
@@ -403,15 +445,35 @@ function startBackgroundThumbnails({ logger = console } = {}) {
   return thumbPromise;
 }
 
-function startBackgroundHotReload() {
-  if (hotReloadPromise) {
-    return hotReloadPromise;
+// Runs `run` one at a time. A request that arrives while a run is in flight
+// does not join it (that run may already be past the step that would pick up
+// the new content); it schedules exactly one more run after it, and every
+// request made in the meantime shares that follow-up run.
+function createCoalescingRunner(run) {
+  let current = null;
+  let rerun = false;
+  function start() {
+    if (current) {
+      rerun = true;
+      return current;
+    }
+    current = Promise.resolve()
+      .then(run)
+      .catch((error) => error)
+      .then((result) => {
+        current = null;
+        if (rerun) {
+          rerun = false;
+          return start();
+        }
+        return result;
+      });
+    return current;
   }
-  hotReloadPromise = runHotReload().catch((error) => error).finally(() => {
-    hotReloadPromise = null;
-  });
-  return hotReloadPromise;
+  return start;
 }
+
+const startBackgroundHotReload = createCoalescingRunner(() => runHotReload());
 
 // data-loader is required lazily so this module stays loadable during bootstrap.
 function resetDataLoaderCaches() {
@@ -445,7 +507,9 @@ function resetDataLoaderCaches() {
 }
 
 module.exports = {
+  createCoalescingRunner,
   ensureStorageReady,
+  listPendingDeckImports,
   getHotReloadState,
   getStorageStatus,
   startBackgroundHotReload,
