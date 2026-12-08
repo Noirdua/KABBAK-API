@@ -21,7 +21,91 @@ const {
 // Plugins are operator-installed code, so they are trusted, but we still keep
 // the entry inside the plugin directory and isolate load failures.
 let loadedServers = new Map();
+let loadedPolicies = new Map();
 let loadedAt = 0;
+
+// ---------------------------------------------------------------------------
+// Route auth policy. Plugin server routes require an API key by default (same
+// check as the core API). A plugin opts specific routes into public access
+// with `publicRoutes` in its manifest, e.g.
+//   "publicRoutes": ["POST /webhook", "GET /demo-access", "/status/*"]
+// Each entry is "[METHOD ]/path"; a path segment ":name" matches one segment
+// and a trailing "/*" matches the path and everything under it. Objects
+// ({ "method": "POST", "path": "/webhook" }) are accepted too.
+//
+// Compatibility: KABBAK_PLUGIN_LEGACY_PUBLIC_ROUTES=1 (or a comma-separated
+// list of plugin names) restores the old behaviour where every route of those
+// plugins is reachable without a key and the plugin enforces auth itself.
+// ---------------------------------------------------------------------------
+function normalizeRoutePath(value) {
+  let text = String(value || "").trim();
+  if (!text.startsWith("/")) text = `/${text}`;
+  if (text.length > 1) text = text.replace(/\/+$/, "");
+  return text;
+}
+
+function parsePublicRoute(entry) {
+  let method = "";
+  let routePath = "";
+  if (typeof entry === "string") {
+    const parts = entry.trim().split(/\s+/);
+    if (parts.length >= 2) {
+      method = parts[0];
+      routePath = parts.slice(1).join(" ");
+    } else {
+      routePath = parts[0] || "";
+    }
+  } else if (entry && typeof entry === "object") {
+    method = String(entry.method || "");
+    routePath = String(entry.path || "");
+  }
+  if (!String(routePath).trim()) return null;
+  method = method.trim().toUpperCase();
+  if (method === "*" || method === "ALL" || method === "ANY") method = "";
+  const normalized = normalizeRoutePath(routePath);
+  const wildcard = normalized === "/*" || normalized.endsWith("/*");
+  const base = wildcard ? normalized.slice(0, -2) : normalized;
+  return {
+    method,
+    wildcard,
+    segments: base.split("/").filter(Boolean)
+  };
+}
+
+function parsePublicRoutes(manifest) {
+  const raw = manifest?.publicRoutes;
+  const list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+  return list.map(parsePublicRoute).filter(Boolean);
+}
+
+function routeMatches(rule, method, requestPath) {
+  const verb = String(method || "").toUpperCase();
+  if (rule.method && rule.method !== verb && !(rule.method === "GET" && verb === "HEAD")) {
+    return false;
+  }
+  const segments = normalizeRoutePath(requestPath).split("/").filter(Boolean);
+  if (rule.wildcard ? segments.length < rule.segments.length : segments.length !== rule.segments.length) {
+    return false;
+  }
+  return rule.segments.every((segment, index) => segment.startsWith(":") || segment === segments[index]);
+}
+
+function isPublicPluginRoute(rules, method, requestPath) {
+  if (String(method || "").toUpperCase() === "OPTIONS") return true;
+  return (rules || []).some((rule) => routeMatches(rule, method, requestPath));
+}
+
+function legacyPublicPluginNames(env = process.env) {
+  const raw = String(env.KABBAK_PLUGIN_LEGACY_PUBLIC_ROUTES || "").trim();
+  if (!raw || raw === "0" || /^(false|no|off)$/i.test(raw)) return { all: false, names: new Set() };
+  if (/^(1|true|yes|on|all|\*)$/i.test(raw)) return { all: true, names: new Set() };
+  return { all: false, names: new Set(raw.split(",").map((name) => name.trim()).filter(Boolean)) };
+}
+
+function isLegacyPublicPlugin(name, env = process.env) {
+  const legacy = legacyPublicPluginNames(env);
+  return legacy.all || legacy.names.has(String(name || ""));
+}
 
 // Evict every cached module inside a plugin directory so a reload actually
 // re-reads the plugin's own helper modules (not just its entry file).
@@ -221,11 +305,20 @@ function reloadPluginServers({ log = () => {} } = {}) {
     unregisterPluginGames();
   } catch (_error) {}
   loadedServers = new Map();
+  loadedPolicies = new Map();
   loadedAt = Date.now();
   listInstalledPlugins().forEach((plugin) => {
     const router = loadPluginServer(plugin, log);
     if (router) {
       loadedServers.set(plugin.name, router);
+      const manifest = readManifest(resolvePluginRoot(plugin.name).dir);
+      const rules = parsePublicRoutes(manifest);
+      loadedPolicies.set(plugin.name, rules);
+      if (isLegacyPublicPlugin(plugin.name)) {
+        log(`[plugins] WARNING: ${plugin.name} server routes are PUBLIC (KABBAK_PLUGIN_LEGACY_PUBLIC_ROUTES). Add "publicRoutes" to its manifest and remove the override.`);
+      } else if (rules.length) {
+        log(`[plugins] ${plugin.name} public routes: ${(Array.isArray(manifest.publicRoutes) ? manifest.publicRoutes : [manifest.publicRoutes]).map((entry) => (typeof entry === "string" ? entry : `${entry.method || "*"} ${entry.path}`)).join(", ")}`);
+      }
     }
   });
   return [...loadedServers.keys()];
@@ -253,12 +346,27 @@ function createPluginServerDispatch() {
       next(createNotFoundError("plugin_server_not_found", `No server routes for plugin '${name}'.`));
       return;
     }
-    router(request, response, next);
+    if (isLegacyPublicPlugin(name) || isPublicPluginRoute(loadedPolicies.get(name), request.method, request.path)) {
+      router(request, response, next);
+      return;
+    }
+    // Default: the same API-key check as the core protected routes.
+    const { requireApiKey } = require("../middleware/api-key");
+    requireApiKey(request, response, (error) => {
+      if (error) {
+        next(error);
+        return;
+      }
+      router(request, response, next);
+    });
   };
 }
 
 module.exports = {
   createPluginServerDispatch,
+  isLegacyPublicPlugin,
+  isPublicPluginRoute,
+  parsePublicRoutes,
   getPluginServer,
   pluginServerHealth,
   reloadPluginServers
