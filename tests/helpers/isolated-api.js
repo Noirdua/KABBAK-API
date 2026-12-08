@@ -1,4 +1,4 @@
-/* isolated-api.js — run the auth routes against a throwaway copy of the API.
+/* isolated-api.js — run the API (or just its auth routes) against a throwaway copy of src/.
  *
  * Storage paths (accounts, managed clients, auth secret) resolve relative to the
  * project root, so tests copy src/ into a temp dir and load the modules from
@@ -53,16 +53,27 @@ async function listen(app) {
   };
 }
 
-async function request(method, url, body) {
+// Two call styles are supported:
+//   request(method, url, body)                  — auth tests (body sent as JSON)
+//   request(method, url, { body, headers })     — proxy/IP tests (extra request headers)
+function isRequestOptions(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value)
+    && Object.keys(value).every((key) => key === "body" || key === "headers")
+    && (Object.prototype.hasOwnProperty.call(value, "body") || Object.prototype.hasOwnProperty.call(value, "headers"));
+}
+
+async function request(method, url, bodyOrOptions) {
+  const options = isRequestOptions(bodyOrOptions) ? bodyOrOptions : { body: bodyOrOptions };
+  const { body, headers = {} } = options;
   const response = await fetch(url, {
     method,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const text = await response.text();
   let json = null;
   try { json = JSON.parse(text); } catch (_error) {}
-  return { status: response.status, body: json, text };
+  return { status: response.status, body: json, text, headers: response.headers };
 }
 
 // Solve a captcha prompt the way a real client does: read the arithmetic.

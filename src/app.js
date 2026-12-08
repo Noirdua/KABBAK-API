@@ -16,6 +16,7 @@ const { applyApiSecurityHeaders } = require("./middleware/security-headers");
 const { apiNotFoundHandler } = require("./middleware/not-found");
 const { createApiErrorHandler } = require("./middleware/error-handler");
 const { createGlobalRateLimiter, createIpBanGate } = require("./middleware/rate-limiter");
+const { resolveTrustProxySetting } = require("./lib/proxy-settings");
 const healthRoutes = require("./routes/health");
 const metricsRoutes = require("./routes/metrics");
 const adminRoutes = require("./routes/admin");
@@ -122,12 +123,9 @@ function createApp({ logger = console } = {}) {
   const app = express();
 
   app.disable("x-powered-by");
-  const trustProxy = String(process.env.KABBAK_TRUST_PROXY || "").trim();
-  if (trustProxy === "1" || /^true$/i.test(trustProxy)) {
-    app.set("trust proxy", 1);
-  } else if (/^\d+$/.test(trustProxy)) {
-    app.set("trust proxy", Number(trustProxy));
-  }
+  // KABBAK_TRUST_PROXY: unset/0/false (default), hop count, or a comma list of
+  // loopback/linklocal/uniquelocal/IPs/CIDRs. See src/lib/proxy-settings.js.
+  app.set("trust proxy", resolveTrustProxySetting());
   app.locals.logger = logger;
   app.use(compression());
   app.use(attachRequestContext);

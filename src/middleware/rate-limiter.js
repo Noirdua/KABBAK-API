@@ -1,5 +1,5 @@
 const rateLimit = require("express-rate-limit");
-const { isLoopbackOrPrivateIp, normalizeIp } = require("../lib/ip-utils");
+const { getClientIp, isRateLimitAllowlisted } = require("../lib/proxy-settings");
 
 const BAN_PRUNE_INTERVAL_MS = 60 * 1000;
 
@@ -15,7 +15,7 @@ function resolveClientKey(request) {
   if (auth.clientId) {
     return `client:${auth.clientId}`;
   }
-  return request.ip || request.socket?.remoteAddress || "anonymous";
+  return getClientIp(request) || "anonymous";
 }
 
 function pruneBanState(banForMs) {
@@ -62,15 +62,21 @@ function createGlobalRateLimiter({
     legacyHeaders: false,
     keyGenerator: resolveClientKey,
     skip(request) {
-      const ip = normalizeIp(request.ip || request.socket?.remoteAddress || "");
-      if (/^127\./.test(ip) || ip === "::1") {
+      // No automatic loopback/private exemption: behind a same-host proxy every
+      // visitor looks like 127.0.0.1. Operators can opt specific IPs in with
+      // KABBAK_RATE_LIMIT_ALLOWLIST.
+      if (isRateLimitAllowlisted(request)) {
         return true;
       }
       const path = request.path || "";
       return path.startsWith("/health");
     },
-    handler(request, response) {
+    handler(request, response, _next, options) {
       registerViolation(resolveClientKey(request), banAfterViolations, banForMs);
+      // Tell clients (the bot backs off on this) when the window resets.
+      const resetTime = request.rateLimit?.resetTime;
+      const resetMs = resetTime instanceof Date ? resetTime.getTime() - Date.now() : Number(options?.windowMs || windowMs);
+      response.set("Retry-After", String(Math.max(1, Math.ceil(resetMs / 1000))));
       response.status(429).json({
         error: "rate_limit_exceeded",
         message: "Too many requests. Please slow down.",
@@ -88,7 +94,7 @@ function createGlobalRateLimiter({
 // tripping the rate limit.
 function createIpBanGate({ logger = console } = {}) {
   return function ipBanGate(request, response, next) {
-    if (isLoopbackOrPrivateIp(request.ip)) {
+    if (isRateLimitAllowlisted(request)) {
       return next();
     }
 
@@ -102,7 +108,7 @@ function createIpBanGate({ logger = console } = {}) {
         logger.warn(JSON.stringify({
           timestamp: new Date().toISOString(),
           event: "api_ip_banned",
-          ip: request.ip || request.socket?.remoteAddress || "unknown",
+          ip: getClientIp(request) || "unknown",
           retryAfterSeconds
         }));
       }
@@ -119,7 +125,14 @@ function createIpBanGate({ logger = console } = {}) {
   };
 }
 
+// Test helper: forget recorded violations and bans.
+function resetRateLimitState() {
+  state.violations.clear();
+  state.bannedUntil.clear();
+}
+
 module.exports = {
   createGlobalRateLimiter,
-  createIpBanGate
+  createIpBanGate,
+  resetRateLimitState
 };

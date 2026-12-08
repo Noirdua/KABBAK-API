@@ -59,6 +59,10 @@ function createApiErrorHandler({ logger = console } = {}) {
       payload.details = normalized.details;
     }
 
+    if (Number.isFinite(error?.retryAfterSeconds) && error.retryAfterSeconds > 0) {
+      response.set("Retry-After", String(Math.ceil(error.retryAfterSeconds)));
+    }
+
     response.status(normalized.status).json(payload);
   };
 }
