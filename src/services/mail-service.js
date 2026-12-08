@@ -14,9 +14,10 @@
  * Both need KABBAK_MAIL_FROM="KABBAK <no-reply@example.com>". `auto` prefers
  * Resend when its key is set, otherwise SMTP.
  *
- * When no transport is configured the message is logged instead, and account
- * verification can surface the code in the API response while
- * KABBAK_EMAIL_DEV_FALLBACK is enabled (default: on for non-production).
+ * When no transport is configured the message is logged instead. Account
+ * verification only surfaces the code in the API response (`devCode`) when
+ * KABBAK_EMAIL_DEV_FALLBACK=1 is set explicitly (default: off), and never when
+ * NODE_ENV=production.
  */
 const RESEND_DEFAULT_URL = "https://api.resend.com/emails";
 
@@ -95,17 +96,24 @@ function isMailConfigured() {
   return false;
 }
 
+// The dev fallback returns verification/reset codes in HTTP responses, so it is
+// off unless explicitly enabled with KABBAK_EMAIL_DEV_FALLBACK=1 (or the Admin
+// panel toggle), and it is always off in production.
+function isProductionEnvironment() {
+  return String(process.env.NODE_ENV || "").trim().toLowerCase() === "production";
+}
+
 function isDevFallbackEnabled() {
-  // Admin override (true/false) wins; null/"auto" keeps the built-in default.
+  if (isProductionEnvironment()) {
+    return false;
+  }
+  // Admin override (true/false) wins; null/"auto" keeps the built-in default (off).
   const explicit = runtimeValue("emailDevFallback");
   if (typeof explicit === "boolean") {
     return explicit;
   }
   const raw = String(process.env.KABBAK_EMAIL_DEV_FALLBACK ?? "").trim().toLowerCase();
-  if (raw) {
-    return ["1", "true", "yes", "on"].includes(raw);
-  }
-  return process.env.NODE_ENV !== "production" && !isMailConfigured();
+  return ["1", "true", "yes", "on"].includes(raw);
 }
 
 function getTransporter() {

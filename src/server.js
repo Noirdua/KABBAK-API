@@ -116,6 +116,9 @@ async function startServer({ logger = console } = {}) {
   require("./services/runtime-settings").publishGuiConnectionConfig();
   await listen(server, { port: appEnv.port, host: appEnv.host });
   activeLogger.log(`[api] ${serviceName}@${serviceVersion} listening on http://${appEnv.host}:${appEnv.port}${apiBasePath}/health`);
+  if (require("./services/mail-service").isDevFallbackEnabled()) {
+    activeLogger.warn("[api] WARNING: email dev fallback is ON (KABBAK_EMAIL_DEV_FALLBACK / Admin → Server). Signup, resend, and password-reset codes are returned in API responses as `devCode`. Turn it off on any shared or public server.");
+  }
   startBackgroundThumbnails({ logger: activeLogger });
   setTimeout(() => {
     require("./services/correspondence-store").ensureCorrespondenceStore()
