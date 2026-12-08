@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "description": "Read-only API backend for the KABBAK frontend.",
   "engines": {
-    "node": ">=20.9.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "check": "npm run check:syntax",

@@ -16,7 +16,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20.x
+          # node:sqlite (used by the API) is not in Node 20; it was unflagged in 22.13.
+          node-version: 22.x
           cache: npm
       # sharp ships prebuilt binaries for linux-x64; no extra system packages needed.
       - run: npm ci
