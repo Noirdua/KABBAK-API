@@ -1,16 +1,44 @@
 /* captcha-service.js — lightweight custom captcha.
- * The server signs a small arithmetic challenge (answer hash + expiry) with the
- * auth secret; the client posts the token back with its answer. No third-party
- * service and no server-side state. Email verification plus rate limiting are
- * the primary abuse controls; this just makes scripted signup a little harder. */
+ * Challenges are kept server-side in memory, keyed by a random id. The client
+ * token is that id signed with the auth secret; it never contains the answer or
+ * any hash of it. Each challenge is single-use: the first verification attempt
+ * (correct or not) consumes it, and unused challenges expire after the TTL.
+ * Email verification plus rate limiting are the primary abuse controls; this
+ * just makes scripted signup a little harder. */
 const crypto = require("node:crypto");
 
-const { signToken, verifyToken } = require("./auth-secret");
+const { getAuthSecret, signToken, verifyToken } = require("./auth-secret");
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
-function sha256(value) {
-  return crypto.createHash("sha256").update(String(value), "utf8").digest("hex");
+// id -> { answerMac, expiresAt }. In-memory only: a restart just means the
+// client fetches a new challenge (the GUI already refreshes on captcha_failed).
+const challenges = new Map();
+const MAX_PENDING_CHALLENGES = 10000;
+
+function answerMac(id, answer) {
+  return crypto
+    .createHmac("sha256", getAuthSecret())
+    .update(`captcha:${id}:${String(answer ?? "").trim()}`, "utf8")
+    .digest();
+}
+
+function pruneExpiredChallenges(now = Date.now()) {
+  for (const [id, entry] of challenges) {
+    if (entry.expiresAt <= now) {
+      challenges.delete(id);
+    }
+  }
+}
+
+function storeChallenge(id, answer, expiresAt) {
+  pruneExpiredChallenges();
+  // Bound memory if someone floods POST /auth/challenge: drop the oldest.
+  while (challenges.size >= MAX_PENDING_CHALLENGES) {
+    const oldest = challenges.keys().next().value;
+    challenges.delete(oldest);
+  }
+  challenges.set(id, { answerMac: answerMac(id, answer), expiresAt });
 }
 
 function randomInt(min, max) {
@@ -22,7 +50,7 @@ function buildChoices(answer) {
   let guard = 0;
   while (choices.size < 4 && guard < 40) {
     guard += 1;
-    const candidate = answer + randomInt(1, 9) * (crypto.randomInt(0, 1) === 0 ? -1 : 1);
+    const candidate = answer + randomInt(1, 9) * (crypto.randomInt(0, 2) === 0 ? -1 : 1);
     if (candidate >= 0) {
       choices.add(candidate);
     }
@@ -42,7 +70,7 @@ function createChallenge() {
   let answer = left + right;
   let prompt = `What is ${left} + ${right}?`;
 
-  if (crypto.randomInt(0, 1) === 1) {
+  if (crypto.randomInt(0, 2) === 1) {
     if (right > left) {
       [left, right] = [right, left];
     }
@@ -50,8 +78,9 @@ function createChallenge() {
     prompt = `What is ${left} − ${right}?`;
   }
 
-  const id = crypto.randomBytes(8).toString("hex");
-  const token = signToken({ id, purpose: "captcha", answerHash: sha256(answer) }, { ttlMs: CHALLENGE_TTL_MS });
+  const id = crypto.randomBytes(16).toString("hex");
+  storeChallenge(id, answer, Date.now() + CHALLENGE_TTL_MS);
+  const token = signToken({ id, purpose: "captcha" }, { ttlMs: CHALLENGE_TTL_MS });
 
   return {
     id,
@@ -64,12 +93,18 @@ function createChallenge() {
 
 function verifyChallenge({ token, answer } = {}) {
   const payload = verifyToken(token);
-  if (!payload || payload.purpose !== "captcha") {
+  if (!payload || payload.purpose !== "captcha" || typeof payload.id !== "string" || !payload.id) {
     return false;
   }
-  const expected = Buffer.from(String(payload.answerHash || ""));
-  const actual = Buffer.from(sha256(String(answer ?? "").trim()));
-  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+
+  const entry = challenges.get(payload.id);
+  // Single use: consume on any attempt, right or wrong.
+  challenges.delete(payload.id);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(entry.answerMac, answerMac(payload.id, answer));
 }
 
 module.exports = {
