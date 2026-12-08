@@ -179,8 +179,10 @@ function createApp({ logger = console } = {}) {
     next(createNotFoundError("asset_not_found", "Unknown API asset path."));
   });
   // DLC plugins can opt into contributing server routes via a manifest `server`
-  // entry. Mounted before requireApiKey so a plugin can expose public endpoints;
-  // it gets its own rate limit and must enforce any auth it needs itself.
+  // entry. Mounted before the global requireApiKey; the dispatcher itself
+  // requires a key unless the route is listed in the plugin's manifest
+  // `publicRoutes` (or KABBAK_PLUGIN_LEGACY_PUBLIC_ROUTES covers the plugin).
+  // Plugins still enforce finer-grained checks (admin role etc.) themselves.
   app.use(
     `${apiBasePath}/plugins/:pluginName/server`,
     createGlobalRateLimiter(),

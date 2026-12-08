@@ -1553,6 +1553,75 @@ function isRestrictedPublicPluginFile(name, fileName) {
   return Boolean(serverEntry) && safeFile.toLowerCase() === String(serverEntry).toLowerCase();
 }
 
+// Server-side plugin code (the manifest's server entry, every local module it
+// requires, and any extra `server.files`) must never be served to browsers,
+// not even to authenticated clients. Client files named in the manifest
+// (`entry`, `css`, `client.files`) stay servable even if the server also uses them.
+const LOCAL_REQUIRE_PATTERN = /\brequire\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g;
+const SERVER_MODULE_EXTENSIONS = [".js", ".cjs", ".mjs", ".json"];
+
+function listManifestFiles(value) {
+  if (!value) return [];
+  return (Array.isArray(value) ? value : [value])
+    .filter((entry) => typeof entry === "string" && entry.trim())
+    .map((entry) => entry.trim().replace(/^\.\//, "").replace(/\\/g, "/"));
+}
+
+function resolveLocalModule(fromFile, specifier, pluginDir) {
+  const base = path.resolve(path.dirname(fromFile), specifier);
+  const candidates = [base, ...SERVER_MODULE_EXTENSIONS.map((ext) => base + ext),
+    ...SERVER_MODULE_EXTENSIONS.map((ext) => path.join(base, `index${ext}`))];
+  for (const candidate of candidates) {
+    const relative = path.relative(pluginDir, candidate);
+    if (relative.startsWith("..") || path.isAbsolute(relative)) return null;
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch (_error) {}
+  }
+  return null;
+}
+
+function pluginServerOnlyFiles(pluginDir, manifest) {
+  const serverOnly = new Set();
+  const server = manifest?.server ?? manifest?.api ?? null;
+  const entryValue = typeof server === "string" ? server : (server && typeof server.entry === "string" ? server.entry : "server.js");
+  const queue = [path.resolve(pluginDir, String(entryValue || "server.js").trim())];
+  listManifestFiles(server && typeof server === "object" ? server.files : null)
+    .forEach((file) => queue.push(path.resolve(pluginDir, file)));
+  const seen = new Set();
+  while (queue.length && seen.size < 200) {
+    const file = queue.shift();
+    const relative = path.relative(pluginDir, file);
+    if (seen.has(file) || relative.startsWith("..") || path.isAbsolute(relative)) continue;
+    seen.add(file);
+    serverOnly.add(relative.split(path.sep).join("/").toLowerCase());
+    let source = "";
+    try {
+      source = fs.readFileSync(file, "utf8");
+    } catch (_error) {
+      continue;
+    }
+    for (const match of source.matchAll(LOCAL_REQUIRE_PATTERN)) {
+      const resolved = resolveLocalModule(file, match[1], pluginDir);
+      if (resolved) queue.push(resolved);
+    }
+  }
+  const clientFiles = [
+    ...listManifestFiles(manifest?.entry),
+    ...listManifestFiles(manifest?.css),
+    ...listManifestFiles(manifest?.client?.files)
+  ].map((file) => file.toLowerCase());
+  clientFiles.forEach((file) => serverOnly.delete(file));
+  return serverOnly;
+}
+
+function isPluginServerOnlyFile(name, relativePath) {
+  const root = resolvePluginRoot(name);
+  const manifest = readJsonIfPresent(path.join(root.dir, "manifest.json"));
+  const normalized = String(relativePath || "").replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+  return pluginServerOnlyFiles(root.dir, manifest).has(normalized);
+}
+
 function resolvePluginAsset(name, fileName, dirName = "") {
   const safeName = assertSafePluginName(name);
   const safeFile = String(fileName || "").trim();
@@ -1577,7 +1646,11 @@ function resolvePluginAsset(name, fileName, dirName = "") {
   const relative = safeDir ? `${safeDir}/${safeFile}` : safeFile;
   if (isTombstoned(readTombstones(safeName), relative)) return null;
   const fullPath = firstExistingPath(contentDirs.slice(1).map((baseDir) => path.join(baseDir, safeFile)));
-  return fullPath || null;
+  if (!fullPath) return null;
+  // Never serve plugin server code from the plugin's code directory.
+  const inCodeDir = path.resolve(path.dirname(fullPath)) === path.resolve(safeDir ? path.join(root.dir, safeDir) : root.dir);
+  if (inCodeDir && isPluginServerOnlyFile(safeName, relative)) return null;
+  return fullPath;
 }
 
 function assertSafeDirName(value) {
@@ -3117,6 +3190,7 @@ module.exports = {
   removePluginAssetFile,
   removePluginPlaylist,
   resolveBranch,
+  isPluginServerOnlyFile,
   resolvePluginAsset,
   resolvePluginRoot,
   resolvePluginUploadLimit,

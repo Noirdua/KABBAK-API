@@ -27,6 +27,7 @@ The server listens on `http://localhost:3100`. The `.env.example` file contains 
 | `KABBAK_API_KEYS` | Multiple keys (semicolon-separated) |
 | `KABBAK_API_CLIENTS` | JSON array of named client definitions |
 | `KABBAK_AUTH_DISABLED` | Development only: skip authentication, all routes open (set to `1`). Ignored when `NODE_ENV=production`. `KABBAK_NO_AUTH` is the legacy alias. With no keys configured and this unset, protected routes answer 503 instead of serving openly |
+| `KABBAK_PLUGIN_LEGACY_PUBLIC_ROUTES` | Compatibility only: `1` (all plugins) or a comma-separated list of plugin names whose server routes stay reachable without an API key, as before. By default plugin server routes require a key unless the plugin lists them in its manifest `publicRoutes` (e.g. `["POST /webhook", "GET /demo-access"]`). Plugin server code (the server entry and the modules it requires) is never served as an asset |
 | `KABBAK_ALLOWED_ORIGINS` | CORS origins (semicolon-separated URLs) |
 | `KABBAK_ALLOW_NULL_ORIGIN` | Allow `Origin: null` (default false) |
 | `KABBAK_JSON_BODY_LIMIT` | Request body limit, e.g. `64mb` (default `64mb`) |

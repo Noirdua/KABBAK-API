@@ -9,6 +9,7 @@ tests/*
 !tests/proxy-ip-handling.test.js
 !tests/keys-out-of-urls.test.js
 !tests/fail-closed-auth.test.js
+!tests/plugin-route-auth.test.js
 !tests/helpers/
 tests/helpers/*
 !tests/helpers/isolated-api.js
