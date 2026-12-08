@@ -221,13 +221,43 @@ function getConfiguredApiClientSummaries() {
   return getConfiguredApiClients().map((client) => createConfiguredClientSummary(client));
 }
 
+function isProductionEnvironment() {
+  return String(process.env.NODE_ENV || "").trim().toLowerCase() === "production";
+}
+
+function readAuthDisableFlag() {
+  // KABBAK_NO_AUTH is the legacy name for KABBAK_AUTH_DISABLED.
+  for (const name of ["KABBAK_AUTH_DISABLED", "KABBAK_NO_AUTH"]) {
+    try {
+      if (parseBooleanEnv(name, false)) {
+        return name;
+      }
+    } catch (_error) {}
+  }
+  return "";
+}
+
+// Auth is only ever off when the operator asks for it explicitly, and never in
+// production. Having no keys configured does NOT open the API (fail closed).
+function isAuthExplicitlyDisabled() {
+  return Boolean(readAuthDisableFlag()) && !isProductionEnvironment();
+}
+
 function isApiKeyProtectionEnabled() {
-  try {
-    if (parseBooleanEnv("KABBAK_NO_AUTH", false)) {
-      return false;
-    }
-  } catch (_error) {}
-  return getConfiguredApiClients().length > 0;
+  return !isAuthExplicitlyDisabled();
+}
+
+// For the startup log: { mode: "disabled" | "disabled-ignored" | "unconfigured" | "enforced", flag, clientCount }
+function describeAuthState() {
+  const flag = readAuthDisableFlag();
+  const clientCount = getConfiguredApiClients().length;
+  if (flag && isProductionEnvironment()) {
+    return { mode: "disabled-ignored", flag, clientCount };
+  }
+  if (flag) {
+    return { mode: "disabled", flag, clientCount };
+  }
+  return { mode: clientCount ? "enforced" : "unconfigured", flag: "", clientCount };
 }
 
 function isQueryApiKey(request) {
@@ -420,8 +450,8 @@ function requireApiKey(request, response, next) {
     return;
   }
 
-  // KABBAK_NO_AUTH=1 opens the API, but a presented key is still resolved so
-  // per-client features (profiles) keep working for keyed clients.
+  // KABBAK_AUTH_DISABLED=1 (outside production) opens the API, but a presented
+  // key is still resolved so per-client features (profiles) keep working.
   if (!isApiKeyProtectionEnabled()) {
     const authState = resolveRequestAuthState(request);
     request.auth = authState;
@@ -433,12 +463,18 @@ function requireApiKey(request, response, next) {
     return;
   }
 
-  const configuredApiClients = getConfiguredApiClients();
-  if (!configuredApiClients.length) {
-    const authState = createRequestAuthState(null);
-    request.auth = authState;
-    response.locals.auth = authState;
-    next();
+  // Fail closed: with no keys or clients configured nothing can authenticate,
+  // so refuse instead of serving openly. Public routes (health, /auth signup)
+  // are mounted before this middleware and keep working, and the operator can
+  // create the first key offline with `npm run clients -- add`.
+  if (!getConfiguredApiClients().length) {
+    response.set("Retry-After", "60");
+    response.status(503).json({
+      error: "auth_not_configured",
+      message: "This server has no API keys or clients configured, so protected routes are closed.",
+      requestId: response.locals?.requestId || request.id || "",
+      hint: "Operator: create a key with `npm run clients -- add --name <name>` (or set KABBAK_API_KEY / KABBAK_API_KEYS / KABBAK_API_CLIENTS), or enable trial signup. For local development only, set KABBAK_AUTH_DISABLED=1 (ignored when NODE_ENV=production)."
+    });
     return;
   }
 
@@ -473,7 +509,9 @@ module.exports = {
   getConfiguredApiClientSummaries,
   getConfiguredApiClients: () => cloneConfiguredClients(getConfiguredApiClients()),
   getConfiguredApiKeys: () => getConfiguredApiClients().map((client) => client.key),
+  describeAuthState,
   isApiKeyProtectionEnabled,
+  isAuthExplicitlyDisabled,
   resolveRequestAuthState,
   requireApiKey,
   resetQueryKeyWarnings

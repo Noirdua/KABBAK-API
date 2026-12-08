@@ -124,6 +124,17 @@ async function startServer({ logger = console } = {}) {
       activeLogger.warn("[api] WARNING: listening on all interfaces with KABBAK_TRUST_PROXY unset. If a reverse proxy (nginx/Caddy) sits in front, set KABBAK_TRUST_PROXY=loopback (same host) so rate limits and lockouts see the real client IP. Do not set it if clients connect directly.");
     }
   }
+  {
+    const authState = require("./middleware/api-key").describeAuthState();
+    if (authState.mode === "disabled") {
+      activeLogger.warn(`[api] ############ WARNING: AUTHENTICATION IS DISABLED (${authState.flag}=1) ############ Every protected route and premium asset is open to anyone who can reach this server. Development only: unset ${authState.flag} on any shared or public server.`);
+    } else if (authState.mode === "disabled-ignored") {
+      activeLogger.error(`[api] ${authState.flag}=1 is IGNORED because NODE_ENV=production: authentication stays enforced.`);
+    }
+    if (authState.mode === "unconfigured") {
+      activeLogger.error("[api] No API keys or clients are configured: protected routes answer 503 auth_not_configured until one exists. Create the first key with `npm run clients -- add --name <name>` (or set KABBAK_API_KEY / KABBAK_API_KEYS / KABBAK_API_CLIENTS); trial signup via /auth still works if enabled. For local development only: KABBAK_AUTH_DISABLED=1.");
+    }
+  }
   if (require("./services/mail-service").isDevFallbackEnabled()) {
     activeLogger.warn("[api] WARNING: email dev fallback is ON (KABBAK_EMAIL_DEV_FALLBACK / Admin → Server). Signup, resend, and password-reset codes are returned in API responses as `devCode`. Turn it off on any shared or public server.");
   }

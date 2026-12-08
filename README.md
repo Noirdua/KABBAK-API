@@ -26,7 +26,7 @@ The server listens on `http://localhost:3100`. The `.env.example` file contains 
 | `KABBAK_API_KEY` | Single API key for all clients |
 | `KABBAK_API_KEYS` | Multiple keys (semicolon-separated) |
 | `KABBAK_API_CLIENTS` | JSON array of named client definitions |
-| `KABBAK_NO_AUTH` | Skip authentication — all routes open (set to `1`) |
+| `KABBAK_AUTH_DISABLED` | Development only: skip authentication, all routes open (set to `1`). Ignored when `NODE_ENV=production`. `KABBAK_NO_AUTH` is the legacy alias. With no keys configured and this unset, protected routes answer 503 instead of serving openly |
 | `KABBAK_ALLOWED_ORIGINS` | CORS origins (semicolon-separated URLs) |
 | `KABBAK_ALLOW_NULL_ORIGIN` | Allow `Origin: null` (default false) |
 | `KABBAK_JSON_BODY_LIMIT` | Request body limit, e.g. `64mb` (default `64mb`) |
@@ -42,14 +42,14 @@ the Admin panel → Server Settings. Those edits apply immediately, persist to
 `storage/config/runtime-settings.json`, and win over the environment values on
 the next boot.
 
-For a fully open public server, set only:
+For a local, open development server only (never `NODE_ENV=production`), set:
 
 ```dotenv
 PORT=3100
-KABBAK_NO_AUTH=1
+KABBAK_AUTH_DISABLED=1
 ```
 
-No API key required — all routes, including premium assets, are public.
+No API key required — all routes, including premium assets, are open, and a warning is logged at startup. Without this flag the API fails closed: with no keys configured, protected routes return `503 auth_not_configured`. Create the first key with `npm run clients -- add --name <name>`.
 
 Minimal `.env` for local development (browser on localhost):
 

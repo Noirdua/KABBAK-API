@@ -25,7 +25,7 @@
     "scrape:sacred-texts": "node scripts/scrape-sacred-texts.js",
     "scrape:zio-scans": "node scripts/scrape-zio-scans.js",
     "smoke": "node scripts/smoke-test-api.js",
-    "test": "npm run test:auth && npm run test:proxy-ip && npm run test:keys-urls && npm run test:integration && npm run test:profile && npm run test:games && npm run test:calendar && npm run test:clients && npm run test:accounts && npm run test:settings && npm run test:mail && npm run test:payments && npm run test:deck && npm run test:commentaries && npm run test:zip && npm run test:shem",
+    "test": "npm run test:auth && npm run test:proxy-ip && npm run test:keys-urls && npm run test:fail-closed && npm run test:integration && npm run test:profile && npm run test:games && npm run test:calendar && npm run test:clients && npm run test:accounts && npm run test:settings && npm run test:mail && npm run test:payments && npm run test:deck && npm run test:commentaries && npm run test:zip && npm run test:shem",
     "test:auth": "node --test tests/auth-verify-hardening.test.js",
     "test:proxy-ip": "node --test tests/proxy-ip-handling.test.js",
     "test:shem": "node --test tests/shemhamphorash.test.js",
@@ -43,7 +43,8 @@
     "test:profile": "node --test tests/profile-service.test.js tests/profile-post-share.test.js tests/html-sanitize.test.js",
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test:keys-urls": "node --test tests/keys-out-of-urls.test.js"
+    "test:keys-urls": "node --test tests/keys-out-of-urls.test.js",
+    "test:fail-closed": "node --test tests/fail-closed-auth.test.js"
   },
   "dependencies": {
     "astronomy-engine": "^2.1.19",
