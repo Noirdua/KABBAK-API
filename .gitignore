@@ -3,7 +3,12 @@ node_modules/
 npm-debug.log*
 storage/
 TaroTime-api*
-tests/
+# Local test files stay ignored; only the committed regression tests are tracked.
+tests/*
+!tests/proxy-ip-handling.test.js
+!tests/helpers/
+tests/helpers/*
+!tests/helpers/isolated-api.js
 .kilo
 imports*
 .playwright-mcp
