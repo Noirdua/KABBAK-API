@@ -1,5 +1,7 @@
 # KABBAK API
 
+[![CI](https://github.com/Noirdua/KABBAK-API/actions/workflows/ci.yml/badge.svg)](https://github.com/Noirdua/KABBAK-API/actions/workflows/ci.yml)
+
 Read-only API backend for the KABBAK frontend. Serves astrology, tarot, gematria, I-Ching, quiz, text sources, and calendar data from a SQLite snapshot.
 
 ## Quick Start

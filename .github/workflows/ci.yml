@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # node:sqlite (used by the API) is not in Node 20; it was unflagged in 22.13.
+          node-version: 22.x
+          cache: npm
+      # sharp ships prebuilt binaries for linux-x64; no extra system packages needed.
+      - run: npm ci
+      - run: npm run check:syntax
+      - run: npm test
