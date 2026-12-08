@@ -38,3 +38,5 @@ imports/dlc/*
 !imports/dlc/.gitkeep
 temp/*
 temp
+test
+tests/
