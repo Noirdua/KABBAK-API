@@ -788,8 +788,14 @@ function verifyEmail({ username, code, filePath = accountsPath, clientsFilePath 
     throw createHttpError(404, "account_not_found", "No account with that username or email.");
   }
 
+  // Already verified: never hand out the trial key without proof of ownership.
+  // The caller must sign in with the password (POST /auth/login) instead.
   if (account.emailVerified) {
-    return completeVerification(account, { filePath, clientsFilePath });
+    throw createHttpError(
+      409,
+      "already_verified",
+      "This account is already verified. Sign in with your username or email and password."
+    );
   }
 
   const record = account.verification;

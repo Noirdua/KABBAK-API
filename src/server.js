@@ -124,6 +124,9 @@ async function startServer({ logger = console } = {}) {
       activeLogger.warn("[api] WARNING: listening on all interfaces with KABBAK_TRUST_PROXY unset. If a reverse proxy (nginx/Caddy) sits in front, set KABBAK_TRUST_PROXY=loopback (same host) so rate limits and lockouts see the real client IP. Do not set it if clients connect directly.");
     }
   }
+  if (require("./services/mail-service").isDevFallbackEnabled()) {
+    activeLogger.warn("[api] WARNING: email dev fallback is ON (KABBAK_EMAIL_DEV_FALLBACK / Admin → Server). Signup, resend, and password-reset codes are returned in API responses as `devCode`. Turn it off on any shared or public server.");
+  }
   startBackgroundThumbnails({ logger: activeLogger });
   setTimeout(() => {
     require("./services/correspondence-store").ensureCorrespondenceStore()
