@@ -33,6 +33,7 @@ const registryRoutes = require("./routes/registry");
 const dlcRoutes = require("./routes/dlc");
 const locationRoutes = require("./routes/locations");
 const integrationRoutes = require("./routes/integrations");
+const mediaRoutes = require("./routes/media");
 const { createThumbFallback } = require("./middleware/thumb-fallback");
 const { createPluginServerDispatch } = require("./services/plugin-servers");
 const pluginsPublicRoutes = require("./routes/plugins-public");
@@ -95,7 +96,8 @@ const protectedRoutes = [
   registryRoutes,
   dlcRoutes,
   locationRoutes,
-  integrationRoutes
+  integrationRoutes,
+  mediaRoutes
 ];
 
 const jsonBodyParsers = new Map();

@@ -7,6 +7,7 @@ TaroTime-api*
 tests/*
 !tests/auth-verify-hardening.test.js
 !tests/proxy-ip-handling.test.js
+!tests/keys-out-of-urls.test.js
 !tests/helpers/
 tests/helpers/*
 !tests/helpers/isolated-api.js

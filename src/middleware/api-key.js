@@ -12,6 +12,40 @@ const {
   readManagedApiClients
 } = require("../services/api-client-registry");
 const { touchPresence } = require("../services/user-registry");
+const { getPresentedMediaSignature, verifyMediaSignature } = require("../services/media-signing");
+
+// ?apiKey= (and ?api_key= / ?x-api-key=) is deprecated: URLs end up in access
+// logs, browser history and Referer headers. It keeps working; each client is
+// warned at most once per QUERY_KEY_WARN_INTERVAL_MS (bounded map).
+const QUERY_KEY_WARN_INTERVAL_MS = 60 * 60 * 1000;
+const QUERY_KEY_WARN_MAX_ENTRIES = 1000;
+const queryKeyWarnings = new Map();
+
+function noteDeprecatedQueryKey(request, response, clientId) {
+  response.set("Deprecation", "true");
+  response.set("Warning", '299 kabbak "API keys in the query string are deprecated; send x-api-key or use signed media URLs (POST /api/v1/media/sign or /media/token)"');
+  const id = String(clientId || "unknown");
+  const now = Date.now();
+  const last = queryKeyWarnings.get(id);
+  if (last && now - last < QUERY_KEY_WARN_INTERVAL_MS) {
+    return;
+  }
+  queryKeyWarnings.delete(id);
+  queryKeyWarnings.set(id, now);
+  while (queryKeyWarnings.size > QUERY_KEY_WARN_MAX_ENTRIES) {
+    queryKeyWarnings.delete(queryKeyWarnings.keys().next().value);
+  }
+  const logger = request.app?.locals?.logger || console;
+  const path = String(request.originalUrl || request.url || "").split("?")[0];
+  (logger.warn || logger.log || console.warn).call(
+    logger,
+    `[api] DEPRECATED: client ${id} sent its API key in the query string (${request.method} ${path}). Send x-api-key, or use signed media URLs.`
+  );
+}
+
+function resetQueryKeyWarnings() {
+  queryKeyWarnings.clear();
+}
 
 function invalidateManagedClientCache() {
   managedClientCache.checkedAtMs = 0;
@@ -196,6 +230,21 @@ function isApiKeyProtectionEnabled() {
   return getConfiguredApiClients().length > 0;
 }
 
+function isQueryApiKey(request) {
+  const headerKey = String(request.get("x-api-key") || "").trim();
+  const authorizationHeader = String(request.get("authorization") || "").trim();
+  return !headerKey && !/^Bearer\s+\S/i.test(authorizationHeader) && Boolean(getQueryApiKey(request));
+}
+
+function getQueryApiKey(request) {
+  return String(
+    request.query?.apiKey
+    || request.query?.api_key
+    || request.query?.["x-api-key"]
+    || ""
+  ).trim();
+}
+
 function getPresentedApiKey(request) {
   const headerKey = String(request.get("x-api-key") || "").trim();
   if (headerKey) {
@@ -208,12 +257,7 @@ function getPresentedApiKey(request) {
     return String(bearerMatch[1] || "").trim();
   }
 
-  const queryKey = String(
-    request.query?.apiKey
-    || request.query?.api_key
-    || request.query?.["x-api-key"]
-    || ""
-  ).trim();
+  const queryKey = getQueryApiKey(request);
   if (queryKey) {
     return queryKey;
   }
@@ -286,6 +330,40 @@ function presentClient(client) {
   };
 }
 
+function findConfiguredClientById(clientId) {
+  const id = String(clientId || "").trim();
+  if (!id) {
+    return null;
+  }
+  const client = [...getConfiguredApiClients(), ...ensureEnvConfiguredClients()]
+    .find((configuredClient) => configuredClient.id === id) || null;
+  return activeClientOrNull(client);
+}
+
+// A signed media URL (?ms=) authenticates as the client it was issued to, for
+// GET/HEAD on media paths only, and never carries admin rights.
+function resolveMediaSignatureClient(request) {
+  const signature = getPresentedMediaSignature(request);
+  if (!signature) {
+    return null;
+  }
+  const clientId = verifyMediaSignature({
+    method: request.method,
+    originalUrl: request.originalUrl || request.url,
+    signature
+  });
+  const client = clientId ? findConfiguredClientById(clientId) : null;
+  if (!client || client.kind === "app") {
+    return null;
+  }
+  return {
+    ...client,
+    roles: (client.roles || []).filter((role) => role !== "admin"),
+    scopes: (client.scopes || []).filter((scope) => scope !== "api:admin"),
+    viaMediaSignature: true
+  };
+}
+
 // Expired clients (e.g. trial demo accounts) stop authenticating.
 function activeClientOrNull(client) {
   if (!client) {
@@ -311,7 +389,7 @@ function createRequestAuthState(client) {
   const grants = require("../services/api-roles").resolveClientGrants(client);
   return {
     authenticated: true,
-    type: "api-key",
+    type: client.viaMediaSignature ? "media-signature" : "api-key",
     clientId: client.id,
     accountId: client.accountId,
     name: String(client?.name || "").trim(),
@@ -330,7 +408,7 @@ function resolveRequestAuthState(request) {
 
   const presentedApiKey = getPresentedApiKey(request);
   if (!presentedApiKey) {
-    return createRequestAuthState(null);
+    return createRequestAuthState(resolveMediaSignatureClient(request));
   }
 
   return createRequestAuthState(findConfiguredClientByApiKey(presentedApiKey));
@@ -365,12 +443,19 @@ function requireApiKey(request, response, next) {
   }
 
   const presentedApiKey = getPresentedApiKey(request);
-  const configuredClient = findConfiguredClientByApiKey(presentedApiKey);
+  const configuredClient = presentedApiKey
+    ? findConfiguredClientByApiKey(presentedApiKey)
+    : resolveMediaSignatureClient(request);
   if (configuredClient) {
     const authState = createRequestAuthState(configuredClient);
     request.auth = authState;
     response.locals.auth = authState;
-    touchPresence(authState.clientId);
+    if (presentedApiKey && isQueryApiKey(request)) {
+      noteDeprecatedQueryKey(request, response, authState.clientId);
+    }
+    if (!configuredClient.viaMediaSignature) {
+      touchPresence(authState.clientId);
+    }
     next();
     return;
   }
@@ -379,7 +464,7 @@ function requireApiKey(request, response, next) {
     error: "unauthorized",
     message: "A valid API key is required for this route.",
     requestId: response.locals?.requestId || request.id || "",
-    hint: "Send x-api-key or Authorization: Bearer <key>."
+    hint: "Send x-api-key or Authorization: Bearer <key>. Media tags can use signed URLs (POST /api/v1/media/sign or /media/token)."
   });
 }
 
@@ -390,5 +475,6 @@ module.exports = {
   getConfiguredApiKeys: () => getConfiguredApiClients().map((client) => client.key),
   isApiKeyProtectionEnabled,
   resolveRequestAuthState,
-  requireApiKey
+  requireApiKey,
+  resetQueryKeyWarnings
 };
