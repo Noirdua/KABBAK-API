@@ -15,7 +15,8 @@ const {
   runtimeAppRoot,
   decksImportRoot,
   textImportRoot,
-  referencesImportRoot
+  referencesImportRoot,
+  runtimeRoot
 } = require("../config/paths");
 const {
   getTextSourceDefinitions,
@@ -175,20 +176,80 @@ async function listPendingDeckImports() {
   return pending.sort();
 }
 
-async function listPendingTextImports() {
+// Files in imports/text that a migration looked at but could not import are
+// recorded here with the size/mtime they had at that time. They are not
+// "pending" any more, so a skipped file no longer triggers a full migration on
+// every start; editing the file (size or mtime changes) makes it pending again.
+const skippedTextLedgerPath = path.join(runtimeRoot, "text-import-skipped.json");
+
+function isTextDropFile(entry) {
+  if (!entry.isFile() || entry.name.startsWith(".") || entry.name.startsWith("_")) return false;
+  const lower = entry.name.toLowerCase();
+  return lower.endsWith(".manifest.json") || lower.endsWith(".txt");
+}
+
+async function readSkippedTextLedger() {
+  try {
+    const parsed = JSON.parse(await fs.readFile(skippedTextLedgerPath, "utf8"));
+    return parsed && typeof parsed.files === "object" && parsed.files ? parsed.files : {};
+  } catch (_error) {
+    return {};
+  }
+}
+
+async function listTextDropFiles() {
   let entries = [];
   try {
     entries = await fs.readdir(textImportRoot, { withFileTypes: true });
   } catch (_error) {
     return [];
   }
-  const pending = [];
+  const files = [];
   for (const entry of entries) {
-    if (!entry.isFile() || entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
-    const lower = entry.name.toLowerCase();
-    if (lower.endsWith(".manifest.json") || lower.endsWith(".txt")) pending.push(entry.name);
+    if (!isTextDropFile(entry)) continue;
+    try {
+      const stat = await fs.stat(path.join(textImportRoot, entry.name));
+      files.push({ name: entry.name, size: stat.size, mtimeMs: Math.round(stat.mtimeMs) });
+    } catch (_error) {
+      // Removed between readdir and stat.
+    }
   }
-  return pending.sort();
+  return files.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function sameStamp(record, file) {
+  return Boolean(record) && record.size === file.size && record.mtimeMs === file.mtimeMs;
+}
+
+async function listPendingTextImports() {
+  const files = await listTextDropFiles();
+  if (!files.length) return [];
+  const ledger = await readSkippedTextLedger();
+  return files.filter((file) => !sameStamp(ledger[file.name], file)).map((file) => file.name);
+}
+
+// Called after a migration run. Whatever is still in imports/text was not
+// imported by this run, so record it (and warn once per file version).
+async function recordSkippedTextImports(logger = console) {
+  const files = await listTextDropFiles();
+  const previous = await readSkippedTextLedger();
+  const next = {};
+  for (const file of files) {
+    next[file.name] = { size: file.size, mtimeMs: file.mtimeMs };
+    if (!sameStamp(previous[file.name], file)) {
+      logger.warn(`[storage] Text drop file '${file.name}' was not imported by the migration and is left in imports/text. Fix or remove it; it will be retried if it changes.`);
+    }
+  }
+  try {
+    if (Object.keys(next).length) {
+      await fs.mkdir(path.dirname(skippedTextLedgerPath), { recursive: true });
+      await fs.writeFile(skippedTextLedgerPath, `${JSON.stringify({ files: next }, null, 2)}\n`, "utf8");
+    } else {
+      await fs.rm(skippedTextLedgerPath, { force: true });
+    }
+  } catch (error) {
+    logger.warn(`[storage] Could not update the skipped text-import record: ${error?.message || error}`);
+  }
 }
 
 async function listPendingReferenceImports() {
@@ -555,6 +616,7 @@ module.exports = {
   listPendingDeckImports,
   listPendingReferenceImports,
   listPendingTextImports,
+  recordSkippedTextImports,
   getHotReloadState,
   getStorageStatus,
   startBackgroundHotReload,

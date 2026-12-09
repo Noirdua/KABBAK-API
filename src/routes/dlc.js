@@ -396,7 +396,7 @@ router.post(
 );
 
 // Serve plugin assets from a subfolder (e.g. music/ambient.mp3).
-router.get("/plugins/:name/files/:dirName/:fileName", (request, response) => {
+router.get("/plugins/:name/files/:dirName/:fileName", async (request, response, next) => {
   const { name, dirName, fileName } = request.params;
   const fullPath = resolvePluginAsset(String(name || ""), String(fileName || ""), String(dirName || ""));
   if (!fullPath) {
@@ -405,7 +405,7 @@ router.get("/plugins/:name/files/:dirName/:fileName", (request, response) => {
   if (String(fileName || "").toLowerCase() === "config.json") {
     let raw = {};
     try {
-      raw = JSON.parse(fs.readFileSync(fullPath, "utf8"));
+      raw = JSON.parse(await fs.promises.readFile(fullPath, "utf8"));
     } catch (_error) {
       raw = {};
     }
