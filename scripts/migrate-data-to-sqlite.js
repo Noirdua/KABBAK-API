@@ -1670,6 +1670,10 @@ async function main() {
     console.log(`[texts] Removed synced text '${path.basename(resolved)}' from imports.`);
   }
 
+  // Files still in imports/text were skipped by the importer: remember them so
+  // they don't count as pending on every start (see recordSkippedTextImports).
+  await require("../src/services/storage-bootstrap").recordSkippedTextImports(console);
+
   logStep("Discovering deck registry...");
   const deckRegistry = await buildDeckRegistry();
   logStep(`Discovered ${Array.isArray(deckRegistry.decks) ? deckRegistry.decks.length : 0} deck(s).`);
