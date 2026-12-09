@@ -161,6 +161,7 @@ function buildCorsOptions({ allowAnyOrigin = false } = {}) {
   const allowNullOrigin = appEnv.allowNullOrigin;
 
   return {
+    credentials: true,
     origin(origin, callback) {
       if (!origin || allowAnyOrigin) {
         callback(null, true);

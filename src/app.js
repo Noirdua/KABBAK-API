@@ -9,6 +9,7 @@ const { buildCorsOptions, isPublicCorsPath } = require("./config/app-env");
 const { apiBasePath } = require("./config/service");
 const { requireApiAccessLevel } = require("./middleware/api-access");
 const { requireApiKey } = require("./middleware/api-key");
+const { clearMediaCookie } = require("./services/media-signing");
 const { requireAssetGroupAccessLevel } = require("./middleware/asset-access");
 const { attachRequestContext } = require("./middleware/request-context");
 const { createApiRequestObserver } = require("./middleware/request-observability");
@@ -204,6 +205,13 @@ function createApp({ logger = console } = {}) {
     emailWebhookRoutes
   );
 
+  // Cookie clear is public: logout may already have dropped the API key, and
+  // clearing the caller's own media cookie grants nothing.
+  app.post(`${apiBasePath}/media/session/end`, (request, response) => {
+    clearMediaCookie(response, request);
+    response.set("Cache-Control", "no-store");
+    response.apiSuccess({ cleared: true });
+  });
   app.use(apiBasePath, requireApiKey);
   app.use(apiBasePath, createGlobalRateLimiter());
   app.use(apiBasePath, requireApiAccessLevel);

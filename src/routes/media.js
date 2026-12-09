@@ -15,6 +15,7 @@ const {
   MEDIA_SIGNATURE_PARAM,
   createMediaToken,
   resolveTtlSeconds,
+  setMediaCookie,
   signMediaUrl
 } = require("../services/media-signing");
 
@@ -38,8 +39,22 @@ router.post("/media/token", (request, response) => {
     }
     throw createHttpError(401, "unauthorized", "A valid API key is required for this route.");
   }
-  response.apiSuccess({ ...createMediaToken(clientId), authRequired: true });
+  const minted = createMediaToken(clientId);
+  const cookieSameSite = setMediaCookie(response, request, minted.token, minted.ttlSeconds);
+  response.apiSuccess({ ...minted, authRequired: true, cookie: true, cookieSameSite });
 });
+
+// Proves the media cookie will be sent on later <img> loads. No API key: a 204
+// means the cookie alone authenticated this GET.
+router.get("/media/session", (request, response) => {
+  const auth = response.locals?.auth || request.auth || {};
+  if (!auth.authenticated || auth.type !== "media-signature") {
+    throw createHttpError(401, "media_cookie_missing", "No media cookie.");
+  }
+  response.status(204).end();
+});
+
+
 
 router.post("/media/sign", (request, response) => {
   const clientId = signingClientId(request, response);

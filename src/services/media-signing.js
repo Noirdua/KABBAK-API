@@ -24,6 +24,12 @@ const SIGNATURE_VERSION = "v1";
 const DEFAULT_TTL_SECONDS = 300;
 const MIN_TTL_SECONDS = 30;
 const MAX_TTL_SECONDS = 3600;
+// Scope "m" tokens are aligned to this epoch so every call in the window returns
+// the same token. Image URLs that still carry ?ms= therefore stay cacheable.
+const DEFAULT_CACHE_EPOCH_SECONDS = 12 * 60 * 60;
+const MIN_CACHE_EPOCH_SECONDS = 300;
+const MAX_CACHE_EPOCH_SECONDS = 24 * 60 * 60;
+const MEDIA_COOKIE_NAME = "kabbak_media";
 // Expiry is rounded up to this step so repeated signing of the same URL yields
 // the same URL for a while (browser caching keeps working).
 const EXPIRY_STEP_SECONDS = 60;
@@ -48,7 +54,8 @@ const MEDIA_PATH_PATTERNS = [
   /^\/profile\/events\/[^/]+\/attachments\/[^/]+$/,
   new RegExp(`^/plugins/[^/]+/files/[^/]+/[^/]+\\.${PLUGIN_FILE_EXTENSIONS}$`, "i"),
   new RegExp(`^/plugins/[^/]+/[^/]+\\.${PLUGIN_FILE_EXTENSIONS}$`, "i"),
-  /^\/integrations\/hydrus-network\/get_files\/(?:file|thumbnail)$/
+  /^\/integrations\/hydrus-network\/get_files\/(?:file|thumbnail)$/,
+  /^\/media\/session$/
 ];
 
 function resolveTtlSeconds() {
@@ -57,6 +64,14 @@ function resolveTtlSeconds() {
     return DEFAULT_TTL_SECONDS;
   }
   return Math.min(MAX_TTL_SECONDS, Math.max(MIN_TTL_SECONDS, Math.round(raw)));
+}
+
+function resolveCacheEpochSeconds() {
+  const raw = Number(process.env.KABBAK_MEDIA_CACHE_EPOCH_SECONDS);
+  if (!Number.isFinite(raw) || raw <= 0) {
+    return DEFAULT_CACHE_EPOCH_SECONDS;
+  }
+  return Math.min(MAX_CACHE_EPOCH_SECONDS, Math.max(MIN_CACHE_EPOCH_SECONDS, Math.round(raw)));
 }
 
 function signingKey() {
@@ -112,6 +127,13 @@ function computeExpiry(nowMs, ttlSeconds) {
   return Math.ceil(target / EXPIRY_STEP_SECONDS) * EXPIRY_STEP_SECONDS;
 }
 
+// End of the epoch that contains now, so every mint in that window is identical.
+function computeEpochExpiry(nowMs, epochSeconds) {
+  const epoch = Math.max(EXPIRY_STEP_SECONDS, Math.round(epochSeconds));
+  const nowSec = Math.floor(nowMs / 1000);
+  return (Math.floor(nowSec / epoch) + 1) * epoch;
+}
+
 function encodeSignature(scope, clientId, exp, binding) {
   return [
     SIGNATURE_VERSION,
@@ -123,18 +145,66 @@ function encodeSignature(scope, clientId, exp, binding) {
 }
 
 // A token for any media path (scope "m").
-function createMediaToken(clientId, { nowMs = Date.now(), ttlSeconds = resolveTtlSeconds() } = {}) {
+function createMediaToken(clientId, { nowMs = Date.now(), ttlSeconds = resolveCacheEpochSeconds() } = {}) {
   const id = String(clientId || "").trim();
   if (!id) {
     throw new Error("A client id is required to sign media URLs.");
   }
-  const exp = computeExpiry(nowMs, ttlSeconds);
+  const epoch = Math.max(EXPIRY_STEP_SECONDS, Math.round(ttlSeconds));
+  const exp = computeEpochExpiry(nowMs, epoch);
   return {
     param: MEDIA_SIGNATURE_PARAM,
     token: encodeSignature("m", id, exp, ""),
     expiresAt: new Date(exp * 1000).toISOString(),
-    ttlSeconds
+    ttlSeconds: exp - Math.floor(nowMs / 1000),
+    epochSeconds: epoch
   };
+}
+
+function requestIsSecure(request) {
+  if (request?.secure) return true;
+  const forwarded = String(request?.get?.("x-forwarded-proto") || "").split(",")[0].trim().toLowerCase();
+  return forwarded === "https";
+}
+
+function mediaCookieAttributes(request) {
+  const secure = requestIsSecure(request);
+  return {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? "none" : "lax",
+    path: apiBasePath || "/api/v1"
+  };
+}
+
+function setMediaCookie(response, request, token, maxAgeSeconds) {
+  const attrs = mediaCookieAttributes(request);
+  response.cookie(MEDIA_COOKIE_NAME, token, {
+    ...attrs,
+    maxAge: Math.max(1, Math.round(maxAgeSeconds)) * 1000
+  });
+  return attrs.sameSite;
+}
+
+function clearMediaCookie(response, request) {
+  const attrs = mediaCookieAttributes(request);
+  response.clearCookie(MEDIA_COOKIE_NAME, attrs);
+}
+
+function readMediaCookie(request) {
+  const header = String(request?.get?.("cookie") || request?.headers?.cookie || "");
+  if (!header) return "";
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() !== MEDIA_COOKIE_NAME) continue;
+    try {
+      return decodeURIComponent(part.slice(eq + 1).trim());
+    } catch (_error) {
+      return part.slice(eq + 1).trim();
+    }
+  }
+  return "";
 }
 
 // Sign one media URL (absolute http(s) URL or an /api/v1/... path). Returns
@@ -180,7 +250,7 @@ function verifyMediaSignature({ method = "GET", originalUrl = "", signature = ""
   if (!Number.isInteger(exp) || exp * 1000 < nowMs) return "";
   // Signatures can't be minted with a longer life, but refuse anything beyond
   // the max TTL anyway (e.g. after the TTL setting was lowered).
-  if (exp * 1000 > nowMs + (MAX_TTL_SECONDS + EXPIRY_STEP_SECONDS) * 1000) return "";
+  if (exp * 1000 > nowMs + (MAX_CACHE_EPOCH_SECONDS + EXPIRY_STEP_SECONDS) * 1000) return "";
 
   let clientId = "";
   try {
@@ -208,16 +278,22 @@ function verifyMediaSignature({ method = "GET", originalUrl = "", signature = ""
 
 function getPresentedMediaSignature(request) {
   const value = request?.query?.[MEDIA_SIGNATURE_PARAM];
-  return typeof value === "string" ? value.trim() : "";
+  if (typeof value === "string" && value.trim()) return value.trim();
+  return readMediaCookie(request);
 }
 
 module.exports = {
   MAX_SIGN_BATCH,
+  MEDIA_COOKIE_NAME,
   MEDIA_SIGNATURE_PARAM,
+  clearMediaCookie,
   createMediaToken,
   getPresentedMediaSignature,
   isMediaPath,
+  readMediaCookie,
+  resolveCacheEpochSeconds,
   resolveTtlSeconds,
+  setMediaCookie,
   signMediaUrl,
   toApiRelativePath,
   verifyMediaSignature

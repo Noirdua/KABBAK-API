@@ -171,6 +171,30 @@ describe("media token (scope m)", () => {
     assert.ok(!(auth.capabilities || []).includes("adminApiManagement"));
   });
 
+  test("epoch tokens stay identical inside the window and a cookie can load media", async () => {
+    const now = Date.now();
+    const first = media.createMediaToken("cli_premium", { nowMs: now, ttlSeconds: 3600 });
+    const later = media.createMediaToken("cli_premium", { nowMs: now + 20 * 60 * 1000, ttlSeconds: 3600 });
+    assert.equal(later.token, first.token, "the same epoch must not rotate the image URL");
+
+    const issued = await mediaToken();
+    assert.equal(issued.cookie, true);
+    const tokenResponse = await request("POST", `${server.url}/api/v1/media/token`, { headers: withKey(PREMIUM_KEY) });
+    const rawCookie = tokenResponse.headers.getSetCookie?.() || [];
+    const cookieHeader = rawCookie.find((value) => value.startsWith("kabbak_media=")) || tokenResponse.headers.get("set-cookie") || "";
+    assert.match(String(cookieHeader), /kabbak_media=/);
+    assert.match(String(cookieHeader), /HttpOnly/i);
+    const pair = String(cookieHeader).split(";")[0];
+
+    const withCookie = { cookie: pair };
+    assert.equal((await get(ASSET, withCookie)).status, 200);
+    assert.equal((await get("/api/v1/profile", withCookie)).status, 401, "cookie is media-only");
+    assert.equal((await request("GET", `${server.url}/api/v1/media/session`, { headers: withCookie })).status, 204);
+    const ended = await request("POST", `${server.url}/api/v1/media/session/end`);
+    assert.equal(ended.status, 200);
+    assert.match(String(ended.headers.getSetCookie?.()[0] || ended.headers.get("set-cookie") || ""), /kabbak_media=;/);
+  });
+
   test("TTL is configurable and bounded", () => {
     process.env.KABBAK_MEDIA_URL_TTL_SECONDS = "5";
     assert.equal(media.resolveTtlSeconds(), 30);
