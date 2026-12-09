@@ -1225,6 +1225,13 @@ async function importTextSources() {
   // reference a content file (e.g. DLC-installed structured-json texts).
   // These skip the .txt parsing step — the data file is already canonical JSON.
   const textDropDir = textImportRoot;
+  const consumedDropFiles = new Set();
+  const dropRoot = path.resolve(textDropDir);
+  function consumeDropFile(filePath) {
+    const resolved = path.resolve(String(filePath || ""));
+    if (resolved === dropRoot || !resolved.startsWith(dropRoot + path.sep)) return;
+    consumedDropFiles.add(resolved);
+  }
   if (await pathExists(textDropDir)) {
     const dropEntries = await fs.readdir(textDropDir, { withFileTypes: true });
     for (const entry of dropEntries) {
@@ -1265,6 +1272,8 @@ async function importTextSources() {
         seenImportIds.add(manifestId);
         seenImportFileNames.add(manifestId + ".json");
 
+        consumeDropFile(path.join(textDropDir, entry.name));
+        consumeDropFile(resolvedContentPath);
         manifests.push({
           id: manifestId,
           title: manifest.title || manifestId.replace(/[-_]/g, " "),
@@ -1291,6 +1300,8 @@ async function importTextSources() {
         seenImportIds.add(manifestId);
         seenImportFileNames.add(manifestId + ".json");
 
+        consumeDropFile(path.join(textDropDir, entry.name));
+        consumeDropFile(resolvedContentPath);
         manifests.push({
           id: manifestId,
           title: manifest.title || manifestId.replace(/[-_]/g, " "),
@@ -1331,12 +1342,14 @@ async function importTextSources() {
       let companion = {};
       const companionPath = path.join(textDropDir, entry.name.replace(/\.txt$/i, ".manifest.json"));
       if (await pathExists(companionPath)) {
+        consumeDropFile(companionPath);
         try {
           companion = await readJson(companionPath);
         } catch (_error) {
           console.warn(`[text-importer] Could not parse companion manifest for '${entry.name}'.`);
         }
       }
+      consumeDropFile(path.join(textDropDir, entry.name));
 
       manifests.push({
         id: dropId,
@@ -1407,7 +1420,8 @@ async function importTextSources() {
 
   return {
     importedCount: sources.length,
-    sources
+    sources,
+    consumedDropFiles: [...consumedDropFiles]
   };
 }
 

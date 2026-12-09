@@ -14,7 +14,8 @@ const {
   managedApiClientsPath,
   runtimeAppRoot,
   decksImportRoot,
-  textImportRoot
+  textImportRoot,
+  referencesImportRoot
 } = require("../config/paths");
 const {
   getTextSourceDefinitions,
@@ -174,6 +175,39 @@ async function listPendingDeckImports() {
   return pending.sort();
 }
 
+async function listPendingTextImports() {
+  let entries = [];
+  try {
+    entries = await fs.readdir(textImportRoot, { withFileTypes: true });
+  } catch (_error) {
+    return [];
+  }
+  const pending = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
+    const lower = entry.name.toLowerCase();
+    if (lower.endsWith(".manifest.json") || lower.endsWith(".txt")) pending.push(entry.name);
+  }
+  return pending.sort();
+}
+
+async function listPendingReferenceImports() {
+  let entries = [];
+  try {
+    entries = await fs.readdir(referencesImportRoot, { withFileTypes: true });
+  } catch (_error) {
+    return [];
+  }
+  const pending = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
+    if (await pathExists(path.join(referencesImportRoot, entry.name, "reference.json"))) {
+      pending.push(entry.name);
+    }
+  }
+  return pending.sort();
+}
+
 async function computeStorageStatus() {
   const tmpDatabasePath = databasePath + ".tmp";
   const dbExists = await pathExists(databasePath);
@@ -220,7 +254,9 @@ async function computeStorageStatus() {
     ready: true,
     sourceLatestMtimeMs,
     snapshotMtimeMs: databaseStats.mtimeMs,
-    pendingDeckImports: await listPendingDeckImports()
+    pendingDeckImports: await listPendingDeckImports(),
+    pendingTextImports: await listPendingTextImports(),
+    pendingReferenceImports: await listPendingReferenceImports()
   };
 }
 
@@ -313,14 +349,21 @@ async function runMigration(logger = console, { skipThumbs = true, thumbsOnly = 
 async function ensureStorageReady({ logger = console } = {}) {
   const status = await getStorageStatus();
   const pendingDecks = status.ready ? (status.pendingDeckImports || []) : [];
-  if (status.ready && !pendingDecks.length) {
+  const pendingTexts = status.ready ? (status.pendingTextImports || []) : [];
+  const pendingReferences = status.ready ? (status.pendingReferenceImports || []) : [];
+  if (status.ready && !pendingDecks.length && !pendingTexts.length && !pendingReferences.length) {
     return status;
   }
   if (status.ready) {
-    // Fresh snapshot, but DLC decks are still waiting in imports/decks (see
-    // listPendingDeckImports). Import them now instead of leaving them staged.
-    // The snapshot itself is usable, so a problem here must not stop startup.
-    const reason = `DLC deck${pendingDecks.length === 1 ? "" : "s"} staged but not imported: ${pendingDecks.join(", ")}.`;
+    // Fresh snapshot, but DLC content is still waiting in imports/. Import it
+    // now instead of leaving it staged. The snapshot itself is usable, so a
+    // problem here must not stop startup.
+    const waiting = [
+      pendingDecks.length ? `deck${pendingDecks.length === 1 ? "" : "s"} ${pendingDecks.join(", ")}` : "",
+      pendingTexts.length ? `text${pendingTexts.length === 1 ? "" : "s"} ${pendingTexts.join(", ")}` : "",
+      pendingReferences.length ? `reference${pendingReferences.length === 1 ? "" : "s"} ${pendingReferences.join(", ")}` : ""
+    ].filter(Boolean).join("; ");
+    const reason = `DLC content staged but not imported: ${waiting}.`;
     if (!require("./runtime-settings").getRuntimeSettings().autoMigrateEnabled) {
       logger.warn(`[storage] ${reason} Run npm run migrate:data or enable KABBAK_AUTO_MIGRATE to import them.`);
       return status;
@@ -510,6 +553,8 @@ module.exports = {
   createCoalescingRunner,
   ensureStorageReady,
   listPendingDeckImports,
+  listPendingReferenceImports,
+  listPendingTextImports,
   getHotReloadState,
   getStorageStatus,
   startBackgroundHotReload,

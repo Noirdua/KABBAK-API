@@ -176,11 +176,7 @@ async function proxyHydrusRequest(request, response, origin, apiKey) {
   let sessionKey = await resolveHydrusSessionKey(origin, apiKey);
 
   const send = async () => {
-    const target = new URL(request.url || "/", `${origin}/`);
-    if (target.origin !== origin) {
-      throw createHttpError(400, "invalid_integration_url", "Invalid integration request path.");
-    }
-    stripCredentialParams(target);
+    const target = assertHydrusProxyTarget(request.url, origin);
     const headers = {
       Accept: request.get("accept") || "application/json",
       "Hydrus-Client-API-Session-Key": sessionKey
@@ -261,11 +257,36 @@ router.get("/integrations/hydrus-network/_web-url", async (request, response) =>
 // Hydrus endpoints that would hand out credentials through the proxy.
 const HYDRUS_BLOCKED_PATHS = new Set(["/session_key", "/request_new_permissions", "/verify_access_key"]);
 
-router.use("/integrations/hydrus-network", async (request, response) => {
-  const requestPath = String(request.path || "/").replace(/\/+$/, "") || "/";
-  if (HYDRUS_BLOCKED_PATHS.has(requestPath)) {
+// Express leaves `%2e%2e` and `..` in the mounted path; `new URL` then resolves
+// them. Block the path the proxy will actually fetch, not the raw request path.
+function resolvedHydrusPath(requestUrl) {
+  try {
+    return new URL(requestUrl || "/", "http://placeholder.invalid/").pathname.replace(/\/+$/, "") || "/";
+  } catch (_error) {
+    return null;
+  }
+}
+
+function assertHydrusProxyTarget(requestUrl, origin) {
+  const resolved = resolvedHydrusPath(requestUrl);
+  if (!resolved || HYDRUS_BLOCKED_PATHS.has(resolved.toLowerCase())) {
     throw createHttpError(403, "hydrus_path_blocked", "That Hydrus endpoint is not available through the proxy.");
   }
+  let target;
+  try {
+    target = new URL(requestUrl || "/", `${origin}/`);
+  } catch (_error) {
+    throw createHttpError(400, "invalid_integration_url", "Invalid integration request path.");
+  }
+  if (target.origin !== origin) {
+    throw createHttpError(400, "invalid_integration_url", "Invalid integration request path.");
+  }
+  stripCredentialParams(target);
+  return target;
+}
+
+router.use("/integrations/hydrus-network", async (request, response) => {
+  assertHydrusProxyTarget(request.url, "http://placeholder.invalid");
   const { origin, apiKey } = resolveHydrusSettings();
   await proxyHydrusRequest(request, response, origin, apiKey);
 });

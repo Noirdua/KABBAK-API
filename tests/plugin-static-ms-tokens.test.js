@@ -73,6 +73,22 @@ describe("plugin static files with a signed ?ms= token", () => {
     assert.equal((await get(`${base()}/index.html?ms=v1.m.bogus.9999999999.abc`)).status, 401);
   });
 
+  test("a dotted directory cannot fall through to the raw plugin config", async () => {
+    const ms = await token();
+    for (const dir of [".git", ".", "%20"]) {
+      const result = await get(`${base()}/files/${dir}/config.json?ms=${ms}`);
+      assert.notEqual(result.status, 200, dir);
+      assert.doesNotMatch(result.text, /whsec_super_secret/, dir);
+    }
+    // Express collapses `files/../config.json` onto the top-level route, which
+    // must still be the redacted view, never the raw file.
+    const collapsed = await get(`${base()}/files/../config.json?ms=${ms}`);
+    assert.doesNotMatch(collapsed.text, /whsec_super_secret/);
+    if (collapsed.status === 200) {
+      assert.match(collapsed.text, /"webhookSecret":"\*\*\*"/);
+    }
+  });
+
   test("config.json is served redacted, with a token or a key", async () => {
     const ms = await token();
     for (const result of [await get(`${base()}/config.json?ms=${ms}`), await get(`${base()}/config.json`, { "x-api-key": KEY })]) {

@@ -402,6 +402,20 @@ router.get("/plugins/:name/files/:dirName/:fileName", (request, response) => {
   if (!fullPath) {
     throw createNotFoundError("plugin_asset_not_found", "Plugin asset not found.");
   }
+  if (String(fileName || "").toLowerCase() === "config.json") {
+    let raw = {};
+    try {
+      raw = JSON.parse(fs.readFileSync(fullPath, "utf8"));
+    } catch (_error) {
+      raw = {};
+    }
+    if (String(name || "") === "hydrus-network") {
+      raw = normalizeHydrusPluginConfig(raw);
+    }
+    response.setHeader("Cache-Control", "no-cache");
+    response.type("application/json").send(JSON.stringify(redactPluginConfig(raw)));
+    return;
+  }
   const extension = path.extname(fullPath).toLowerCase();
   sendPluginFile(response, fullPath, extension);
 });

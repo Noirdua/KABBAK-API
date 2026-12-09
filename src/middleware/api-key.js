@@ -304,12 +304,9 @@ function apiKeysMatch(expectedKey, presentedKey) {
   }
 
   if (expectedBuffer.length !== presentedBuffer.length) {
-    const maxLength = Math.max(expectedBuffer.length, presentedBuffer.length);
-    const paddedExpected = Buffer.alloc(maxLength, 0);
-    const paddedPresented = Buffer.alloc(maxLength, 0);
-    expectedBuffer.copy(paddedExpected, 0);
-    presentedBuffer.copy(paddedPresented, 0);
-    return crypto.timingSafeEqual(paddedExpected, paddedPresented);
+    // Do not zero-pad: a trailing NUL would compare equal to the real key.
+    crypto.timingSafeEqual(presentedBuffer, Buffer.alloc(presentedBuffer.length));
+    return false;
   }
 
   return crypto.timingSafeEqual(expectedBuffer, presentedBuffer);

@@ -274,4 +274,23 @@ describe("Hydrus", () => {
       assert.ok(!result.text.includes("hydrus-session"));
     }
   });
+
+  test("dot-segment paths cannot reach credential endpoints", async () => {
+    for (const path of [
+      "get_files/%2e%2e/session_key",
+      "get_files/../session_key",
+      "%2e/session_key",
+      "Session_Key"
+    ]) {
+      const result = await request("GET", `${server.url}/api/v1/integrations/hydrus-network/${path}`, { headers: withKey(PREMIUM_KEY) });
+      assert.equal(result.status, 403, path);
+      assert.ok(!result.text.includes("hydrus-session"), path);
+    }
+    assert.equal(hydrusRequests.length, 0, "blocked paths must not be fetched upstream");
+  });
+
+  test("a trailing NUL does not authenticate as the key", async () => {
+    const result = await get(`${ASSET}?apiKey=${encodeURIComponent(`${PREMIUM_KEY}\0`)}`);
+    assert.equal(result.status, 401);
+  });
 });

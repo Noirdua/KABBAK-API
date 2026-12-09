@@ -1637,7 +1637,12 @@ function resolvePluginAsset(name, fileName, dirName = "") {
   if (!PLUGIN_ASSET_EXTENSIONS.has(extension)) {
     return null;
   }
-  const safeDir = assertSafeDirName(dirName);
+  const safeDir = resolveRequestedPluginDir(dirName);
+  // A rejected dir (".", "..", ".git", blank) must not fall through to the
+  // plugin root — that served config.json unredacted.
+  if (safeDir == null) {
+    return null;
+  }
   const root = resolvePluginRoot(safeName);
   // User uploads/overrides (storage) win over legacy media and stock files.
   const contentDirs = pluginContentDirs(safeName, root.dir, safeDir);
@@ -1661,13 +1666,26 @@ function assertSafeDirName(value) {
   return safe;
 }
 
+// "" means the plugin root. null means the caller named a dir and it is not safe
+// (dot, slash, or blank). A blank name must not be treated as the root.
+function resolveRequestedPluginDir(dirName) {
+  const raw = String(dirName || "");
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed !== raw) return null;
+  return assertSafeDirName(trimmed);
+}
+
 // List asset files inside a plugin subfolder (e.g. "music") so plugins can
 // discover admin-managed content at runtime. Hidden files are skipped and only
 // whitelisted extensions are returned.
 function listPluginAssets(name, dirName = "") {
   const safeName = assertSafePluginName(name);
   const pluginDir = resolvePluginRoot(safeName).dir;
-  const safeDir = assertSafeDirName(dirName);
+  const safeDir = resolveRequestedPluginDir(dirName);
+  if (safeDir == null) {
+    return [];
+  }
   // Stock first, then legacy media, then storage media, so later entries win.
   const dirs = pluginContentDirs(safeName, pluginDir, safeDir).slice().reverse();
   const tombstones = readTombstones(safeName);
@@ -1707,7 +1725,10 @@ function listPluginAssets(name, dirName = "") {
 function listPluginSubdirs(name, dirName = "") {
   const safeName = assertSafePluginName(name);
   const pluginDir = resolvePluginRoot(safeName).dir;
-  const safeDir = assertSafeDirName(dirName);
+  const safeDir = resolveRequestedPluginDir(dirName);
+  if (safeDir == null) {
+    return [];
+  }
   const dirs = pluginContentDirs(safeName, pluginDir, safeDir);
   const tombstones = readTombstones(safeName);
   const names = new Set();

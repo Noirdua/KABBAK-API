@@ -83,3 +83,23 @@ describe("pending deck imports", () => {
     assert.deepEqual(await bootstrap.listPendingDeckImports(), []);
   });
 });
+
+describe("pending text and reference imports", () => {
+  test("lists staged text manifests and txt drops, ignores the rest", async () => {
+    const dir = path.join(isolated.root, "imports", "text");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "kjv.manifest.json"), "{}");
+    fs.writeFileSync(path.join(dir, "notes.txt"), "x");
+    fs.writeFileSync(path.join(dir, "README.md"), "keep");
+    fs.writeFileSync(path.join(dir, "_draft.txt"), "skip");
+    assert.deepEqual(await bootstrap.listPendingTextImports(), ["kjv.manifest.json", "notes.txt"]);
+  });
+
+  test("lists staged references that have a reference.json", async () => {
+    const dir = path.join(isolated.root, "imports", "references", "Hebrew Lexicon");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "reference.json"), "{}");
+    fs.mkdirSync(path.join(isolated.root, "imports", "references", "Empty"), { recursive: true });
+    assert.deepEqual(await bootstrap.listPendingReferenceImports(), ["Hebrew Lexicon"]);
+  });
+});

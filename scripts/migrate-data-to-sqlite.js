@@ -1657,20 +1657,18 @@ async function main() {
     console.log(`[decks] Removed imported deck '${entry.name}' from imports.`);
   }
 
-  // Clean up processed text files from imports/text/ — generated JSON remains in source/
-  let textImportEntries = [];
-  try {
-    textImportEntries = await fs.readdir(textImportRoot, { withFileTypes: true });
-  } catch (_error) {}
-
-  for (const entry of textImportEntries) {
-      if (!entry.isFile()) continue;
-      if (entry.name.startsWith(".") || entry.name.startsWith("_")) continue;
-      if (entry.name === ".gitkeep" || entry.name === "README.md") continue;
-      const textPath = path.join(textImportRoot, entry.name);
-      await fs.rm(textPath, { force: true });
-      console.log(`[texts] Removed synced text '${entry.name}' from imports.`);
-    }
+  // Remove only drop files this run actually imported. A file staged after the
+  // scan, or one the importer skipped, stays for the next migration.
+  const consumedDropFiles = Array.isArray(importedTextSummary.consumedDropFiles)
+    ? importedTextSummary.consumedDropFiles
+    : [];
+  for (const textPath of consumedDropFiles) {
+    const resolved = path.resolve(String(textPath || ""));
+    const dropRoot = path.resolve(textImportRoot);
+    if (resolved === dropRoot || !resolved.startsWith(dropRoot + path.sep)) continue;
+    await fs.rm(resolved, { force: true });
+    console.log(`[texts] Removed synced text '${path.basename(resolved)}' from imports.`);
+  }
 
   logStep("Discovering deck registry...");
   const deckRegistry = await buildDeckRegistry();
