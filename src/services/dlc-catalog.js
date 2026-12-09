@@ -350,6 +350,11 @@ function dematerialize(relativeDir) {
   return result.ok;
 }
 
+function isKeptPluginPath(relativePath) {
+  const normalized = String(relativePath || "").replace(/\\/g, "/");
+  return /(?:^|\/)(?:config\.json$|user-data\/|media\/|presets\/|logs\/)/.test(normalized);
+}
+
 function listWorktreeDirtyPaths(root = dlcRoot) {
   const paths = new Set();
   const collect = (output) => {
@@ -1165,10 +1170,13 @@ function updateItem(item, { log = () => {} } = {}) {
   const relativeDir = `${pluginRoot.kind === "api" ? "apis" : "plugins"}/${name}`;
   const changed = String(tryGit(["diff", "--name-only", "HEAD", `origin/${branch}`, "--", relativeDir], { cwd: gitRoot }).output || "")
     .split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const tracked = String(tryGit(["ls-files", "--", relativeDir], { cwd: gitRoot }).output || "")
+    .split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 
   const dirty = listWorktreeDirtyPaths(gitRoot);
-  const keptPaths = changed.filter((changedPath) => dirty.has(changedPath));
-  const updatePaths = changed.filter((changedPath) => !keptPaths.includes(changedPath));
+  const wanted = new Set([...changed, ...tracked.filter((trackedPath) => dirty.has(trackedPath))]);
+  const keptPaths = [...wanted].filter((changedPath) => dirty.has(changedPath) && isKeptPluginPath(changedPath));
+  const updatePaths = [...wanted].filter((changedPath) => !keptPaths.includes(changedPath));
 
   keptPaths.forEach((keptPath) => log(`Keeping local version: ${keptPath}`));
   if (updatePaths.length) {
