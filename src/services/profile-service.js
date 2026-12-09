@@ -257,8 +257,20 @@ function normalizeStoredNote(note, options = {}) {
     sleptAt: normalizeSceneTime(note.sleptAt || ""),
     awokeAt: normalizeSceneTime(note.awokeAt || ""),
     scenes,
+    location: normalizeNoteLocation(note.location),
     createdAt,
     updatedAt: note.updatedAt || nowIso
+  };
+}
+
+function normalizeNoteLocation(location) {
+  const stored = normalizeStoredLocation(location);
+  if (!stored) return null;
+  return {
+    latitude: stored.latitude,
+    longitude: stored.longitude,
+    label: stored.label,
+    timeZone: stored.timeZone
   };
 }
 
@@ -1398,6 +1410,7 @@ function listProfileNotes(clientId, options = {}) {
       occurredOn: note.occurredOn,
       sceneCount: (Array.isArray(note.scenes) ? note.scenes : []).length,
       attachmentCount: (note.scenes || []).reduce((sum, s) => sum + ((s.attachments || []).length || 0), 0),
+      locationLabel: normalizeNoteLocation(note.location)?.label || "",
       createdAt: note.createdAt,
       updatedAt: note.updatedAt
     }))
@@ -1516,6 +1529,7 @@ function createProfileNote(clientId, input, options = {}) {
     sleptAt: normalizeSceneTime(input?.sleptAt || ""),
     awokeAt: normalizeSceneTime(input?.awokeAt || ""),
     scenes,
+    location: normalizeNoteLocation(input?.location),
     createdAt: nowIso,
     updatedAt: nowIso
   };
@@ -1554,6 +1568,9 @@ function updateProfileNote(clientId, noteId, input, options = {}) {
     note.scenes = normalizeScenesInput(input.scenes);
     assertSceneAttachmentLimits(note.scenes, options);
     assertNoSceneTimeOverlaps(note.scenes, note.kind);
+  }
+  if (Object.prototype.hasOwnProperty.call(input || {}, "location")) {
+    note.location = normalizeNoteLocation(input.location);
   }
   note.updatedAt = new Date().toISOString();
 
