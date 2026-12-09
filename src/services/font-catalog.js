@@ -573,7 +573,7 @@ function renderFontCss(catalog = loadFontCatalog()) {
         const lines = [
           "@font-face {",
           `  font-family: "${name}";`,
-          `  src: url("assets/fonts/${file.url.split("/assets/fonts/")[1]}") format("${file.format}");`,
+          `  src: url("${apiBasePath}/assets/fonts/${file.url.split("/assets/fonts/")[1]}") format("${file.format}");`,
           `  font-weight: ${file.weight};`,
           `  font-style: ${file.style};`,
           `  font-display: ${family.role === "symbol" ? "block" : "swap"};`
