@@ -1262,6 +1262,7 @@ function cloneNote(note) {
     kind: note.kind,
     occurredOn: note.occurredOn,
     scenes: (Array.isArray(note.scenes) ? note.scenes : []).map((scene) => ({ ...scene })),
+    location: normalizeNoteLocation(note.location),
     createdAt: note.createdAt,
     updatedAt: note.updatedAt
   };
@@ -1403,17 +1404,22 @@ function normalizeScenesInput(rawScenes) {
 function listProfileNotes(clientId, options = {}) {
   const profile = readProfile(clientId, options);
   return profile.notes
-    .map((note) => ({
-      id: note.id,
-      title: note.title,
-      kind: note.kind,
-      occurredOn: note.occurredOn,
-      sceneCount: (Array.isArray(note.scenes) ? note.scenes : []).length,
-      attachmentCount: (note.scenes || []).reduce((sum, s) => sum + ((s.attachments || []).length || 0), 0),
-      locationLabel: normalizeNoteLocation(note.location)?.label || "",
-      createdAt: note.createdAt,
-      updatedAt: note.updatedAt
-    }))
+    .map((note) => {
+      const location = normalizeNoteLocation(note.location);
+      return {
+        id: note.id,
+        title: note.title,
+        kind: note.kind,
+        occurredOn: note.occurredOn,
+        sceneCount: (Array.isArray(note.scenes) ? note.scenes : []).length,
+        attachmentCount: (note.scenes || []).reduce((sum, s) => sum + ((s.attachments || []).length || 0), 0),
+        locationLabel: location?.label || "",
+        latitude: location ? location.latitude : null,
+        longitude: location ? location.longitude : null,
+        createdAt: note.createdAt,
+        updatedAt: note.updatedAt
+      };
+    })
     .sort((left, right) => {
       const dateCmp = String(right.occurredOn || "").localeCompare(String(left.occurredOn || ""));
       if (dateCmp) {
